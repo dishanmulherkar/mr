@@ -194,18 +194,18 @@ class StockistModel
             }
            $asm_com_rate = isset($data['Asm_com_rate']) ? (float)$data['Asm_com_rate'] : 7.00;
                 $is_hand_delivery = (isset($data['is_hand_delivery']) && (int)$data['is_hand_delivery'] === 1) ? 1 : 0;
-
+$target  = isset($data['target']) && $data['target'] !== ''  ? (float)$data['target'] : 0.00;
                 $stockist_stmt = $this->con->prepare("
                     INSERT INTO stockists (
                         stockist_name, number, gst_no, gst_type, dispatch_to, 
                         transport, status, state, district, pincode, 
                         hq_id, address, stockist_image, admin_id, pan_no, 
-                        dl_no, credit_days, opening_balance, opening_balance_type, opening_balance_date, commission_rate, is_hand_delivery
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        dl_no, credit_days, opening_balance, opening_balance_type, opening_balance_date, commission_rate, is_hand_delivery, target
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ");
 
                 $stockist_stmt->bind_param(
-                    "ssssssssssississidssdi",
+                    "ssssssssssississidssdid",
                     $data['stockist_name'],
                     $data['number'],
                     $data['gst_no'],
@@ -227,7 +227,8 @@ class StockistModel
                     $opening_balance_type,
                     $opening_balance_date,
                     $asm_com_rate, // <-- Pass the variable here
-                    $is_hand_delivery
+                    $is_hand_delivery,
+                    $target
                 );
 
 
@@ -326,6 +327,8 @@ class StockistModel
             $commission_rate = isset($data['Asm_com_rate']) && $data['Asm_com_rate'] !== '' 
                 ? (float)$data['Asm_com_rate'] 
                 : 7.00;
+
+                $target  = isset($data['target']) && $data['target'] !== ''  ? (float)$data['target'] : 0.00;
             // 1. Update stockists table
             $stockist_stmt = $this->con->prepare("
                 UPDATE stockists SET
@@ -350,7 +353,8 @@ class StockistModel
                     opening_balance_type = ?,
                     opening_balance_date = ?,
                     commission_rate = ?,
-                    is_hand_delivery = ?
+                    is_hand_delivery = ?,
+                    target = ?
 
                 WHERE stockist_id = ?
             ");
@@ -360,7 +364,7 @@ class StockistModel
             }
 
             $stockist_stmt->bind_param(
-                "ssssssssssiissssidssdii",
+                "ssssssssssiissssidssdidi",
                 $data['stockist_name'],      // s
                 $data['number'],             // s
                 $data['gst_no'],             // s
@@ -383,6 +387,7 @@ class StockistModel
                 $opening_balance_date,       // s
                 $commission_rate,            // d
                 $is_hand_delivery,           // i
+                $target,
                 $id                          // i
             );
 

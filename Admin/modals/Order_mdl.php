@@ -61,7 +61,7 @@ class OrderModel
     public function getOrders($filters = [])
     {
         // Base SQL
-        $sql = "SELECT o.*, s.stockist_name AS ss_name, m.mr_name, s.gst_type,a.admin_name
+        $sql = "SELECT o.*, s.stockist_name AS ss_name, m.mr_name, s.gst_type, a.admin_name
                 FROM orders o
                 LEFT JOIN stockists s ON s.stockist_id = o.stockist_id
                 LEFT JOIN mr_users m ON m.m_id = o.mr_id
@@ -76,7 +76,7 @@ class OrderModel
         $sql .= " WHERE 1=1"; 
         
         $params = [];
-        $types = "";
+        $types  = "";
 
         // Apply Admin Role Filter (Restrict to specific admin's states)
         if (isset($_SESSION['admin_role']) && $_SESSION['admin_role'] !== 'Super Admin') {
@@ -88,14 +88,14 @@ class OrderModel
         // Apply State Filter
         if (!empty($filters['state_id'])) {
             $sql .= " AND h.state_id = ?";
-            $params[] = $filters['state_id'];
+            $params[] = (int)$filters['state_id'];
             $types .= "i";
         }
 
         // Apply Headquarter Filter
         if (!empty($filters['hq_id'])) {
             $sql .= " AND m.hq_id = ?";
-            $params[] = $filters['hq_id'];
+            $params[] = (int)$filters['hq_id'];
             $types .= "i";
         }
         
@@ -105,12 +105,31 @@ class OrderModel
             $params[] = $filters['order_date'];
             $types .= "s";
         }
-        
-        $sql .= " ORDER BY o.order_id DESC";
+
+        // Apply Status Filter (Supports combined Approved + Processed sequence or individual status)
+        if (!empty($filters['status'])) {
+            if ($filters['status'] === 'Approved_Processed') {
+                $sql .= " AND o.status IN ('Approved', 'Processed')";
+            } else {
+                $sql .= " AND o.status = ?";
+                $params[] = $filters['status'];
+                $types .= "s";
+            }
+        }
+
+        // Sort by numeric invoice/order sequence (e.g., T-936, T-935...) first, then fallback to order_id DESC
+        // Sort: Active orders with invoice sequence first -> Pending/other orders -> Rejected orders at the very bottom
+    $sql .= " ORDER BY 
+                CASE WHEN o.status = 'Rejected' THEN 2 
+                     WHEN o.order_no IS NOT NULL AND o.order_no != '' THEN 0 
+                     ELSE 1 
+                END ASC,
+                SUBSTRING_INDEX(o.order_no, '-', 1) ASC,
+                CAST(SUBSTRING_INDEX(o.order_no, '-', -1) AS UNSIGNED) DESC,
+                o.order_id DESC";
 
         $stmt = $this->con->prepare($sql);
         if (!empty($params)) {
-            // Bind parameters dynamically
             $stmt->bind_param($types, ...$params);
         }
         $stmt->execute();

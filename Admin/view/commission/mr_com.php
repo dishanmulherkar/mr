@@ -39,12 +39,12 @@ include 'view/layout/header.php';
                     </select>
                 </div>
             </div>
-            <div class="col-lg-3">
+            <!-- <div class="col-lg-3">
                 <div class="form-group">
                     <label>Select Month</label>
                     <input type="month" id="filter_month" class="form-control">
                 </div>
-            </div>
+            </div> -->
             <div class="col-lg-2 d-flex align-items-end">
                 <button id="btnFetchBills" class="btn btn-success w-100">Get Bills</button>
             </div>
@@ -152,11 +152,7 @@ $(document).ready(function() {
     if (isEditMode) {
         calculateTotal();
     } else {
-        let currentDate = new Date();
-        let maxStr = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`;
-        $('#filter_month').attr('max', maxStr);
-        currentDate.setMonth(currentDate.getMonth() - 1);
-        $('#filter_month').val(`${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`);
+
         
         $('.select2').select2({ theme: 'bootstrap-5' });
 
@@ -173,7 +169,7 @@ $(document).ready(function() {
             $('#commissionTableBody').html('<tr><td colspan="7" class="text-center"><i class="fa fa-spinner fa-spin"></i> Loading...</td></tr>');
             resetMath();
 
-            $.get('<?= BASE_URL ?>commision/fetch_mr_bills', { hqId: hqId, month: $('#filter_month').val() }, function(res) {
+          $.get('<?= BASE_URL ?>commision/fetch_mr_bills', { hqId: hqId }, function(res) {
                 if(res.success && res.data.length > 0) {
                     let rows = res.data.map(bill => `
                         <tr>

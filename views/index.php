@@ -202,6 +202,20 @@ switch($page)
         exit;
 
 
+    case 'meeting':
+
+    include 'controller/Meeting/meeting_ctl.php';
+
+    $controller = new MeetingController($con);
+
+        if (method_exists($controller, $action)) {
+        $controller->$action($id);
+    } else {
+        $controller->index();
+    }
+    exit;
+
+
     case 'dashboard':
     default:
         // Fixed folder name from 'controllers' to 'controller'

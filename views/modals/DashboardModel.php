@@ -47,13 +47,22 @@ private $db;
         }
 
         // Query from mr_users first so primary_op is always fetched even if 0 bills exist
+        // Exclude any stock_inward bill containing pid = 59 (Sunvin)
         $query = "
             SELECT 
                 COALESCE(mr.primary_op, 0) AS opening_sale,
                 COALESCE(SUM(si.business_value), 0) AS inward_sale,
                 (COALESCE(mr.primary_op, 0) + COALESCE(SUM(si.business_value), 0)) AS total_primary_sale
             FROM mr_users mr
-            LEFT JOIN stock_inward si ON mr.m_id = si.mr_id $date_condition
+            LEFT JOIN stock_inward si 
+                ON mr.m_id = si.mr_id 
+                $date_condition
+                AND NOT EXISTS (
+                    SELECT 1 
+                    FROM stock_inward_details sid 
+                    WHERE sid.inward_id = si.inward_id 
+                    AND sid.p_id = 59
+                )
             WHERE mr.m_id = '$mr_id'
             GROUP BY mr.m_id, mr.primary_op
         ";

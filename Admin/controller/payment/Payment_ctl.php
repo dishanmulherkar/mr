@@ -215,35 +215,36 @@ class PaymentApproval_ctl {
         exit;
     }
 
-      public function get_outstanding() {
-    // Ensure clean JSON output without any PHP warnings breaking it
-    ob_clean(); 
-    header('Content-Type: application/json');
-    
-    $stockist_id = isset($_GET['stockist_id']) ? (int)$_GET['stockist_id'] : 0;
-    
-    // Capture the custom settlement date, default to today if missing
-    $settlement_date = isset($_GET['date']) && !empty($_GET['date']) ? $_GET['date'] : date('Y-m-d'); 
-    
-    if ($stockist_id > 0) {
-        // Pass BOTH stockist_id and settlement_date to the model
-        $data = $this->model->getStockistOutstandingWithCD($stockist_id, $settlement_date);
-        
-        // Encode and send all required keys to the frontend
-        echo json_encode([
-            'success'       => true, 
-            'is_hand_delivery'  => $data['is_hand_delivery'],
-            'outstanding'   => $data['total_outstanding'],
-            'eligible_cd'   => $data['eligible_cd'],      // Required by JS
-            'total_penalty' => $data['total_penalty'],    // Required by JS (The CD Revocation)
-            'net_payable'   => $data['net_payable'],
-            'bills'         => $data['bill_details']      // The array of bills
-        ]);
-    } else {
-        echo json_encode(['success' => false, 'msg' => 'Invalid Stockist ID']);
-    }
-    exit;
-}
+      public function get_outstanding() 
+        {
+                // Ensure clean JSON output without any PHP warnings breaking it
+                ob_clean(); 
+                header('Content-Type: application/json');
+                
+                $stockist_id = isset($_GET['stockist_id']) ? (int)$_GET['stockist_id'] : 0;
+                
+                // Capture the custom settlement date, default to today if missing
+                $settlement_date = isset($_GET['date']) && !empty($_GET['date']) ? $_GET['date'] : date('Y-m-d'); 
+                
+                if ($stockist_id > 0) {
+                    // Pass BOTH stockist_id and settlement_date to the model
+                    $data = $this->model->getStockistOutstandingWithCD($stockist_id, $settlement_date);
+                    
+                    // Encode and send all required keys to the frontend
+                    echo json_encode([
+                        'success'       => true, 
+                        'is_hand_delivery'  => $data['is_hand_delivery'],
+                        'outstanding'   => $data['total_outstanding'],
+                        'eligible_cd'   => $data['eligible_cd'],      // Required by JS
+                        'total_penalty' => $data['total_penalty'],    // Required by JS (The CD Revocation)
+                        'net_payable'   => $data['net_payable'],
+                        'bills'         => $data['bill_details']      // The array of bills
+                    ]);
+                } else {
+                    echo json_encode(['success' => false, 'msg' => 'Invalid Stockist ID']);
+                }
+                exit;
+            }
 
 public function get_payment_allocations() {
         header('Content-Type: application/json');
@@ -497,6 +498,52 @@ public function reverse() {
 
     $result = $this->model->reversePayment($payment_id, $admin_id);
     echo json_encode($result);
+    exit;
+}
+
+public function curent_outstanding() {
+    if (!isset($_SESSION['admin_id'])) {
+        header('Location: index');
+        exit;
+    }
+
+    $states = $this->model->getStates();
+    $current_page = 'Current Outstanding Payments';
+
+    // Load saved filters from session (if any)
+    $saved_filters = $_SESSION['outstanding_filters'] ?? [
+        'state_id'        => '',
+        'hq_id'           => '',
+        'mr_id'           => '',
+        'stockist_id'     => '',
+        'settlement_date' => date('Y-m-d')
+    ];
+
+    include 'view/payment/Current_Outstanding.php';
+}
+
+// AJAX endpoint to save or clear dropdown selections in $_SESSION
+public function save_outstanding_filter() {
+    if (!isset($_SESSION['admin_id'])) {
+        echo json_encode(['success' => false]);
+        exit;
+    }
+
+    if (isset($_POST['clear']) && $_POST['clear'] == '1') {
+        unset($_SESSION['outstanding_filters']);
+        echo json_encode(['success' => true]);
+        exit;
+    }
+
+    $_SESSION['outstanding_filters'] = [
+        'state_id'        => $_POST['state_id'] ?? '',
+        'hq_id'           => $_POST['hq_id'] ?? '',
+        'mr_id'           => $_POST['mr_id'] ?? '',
+        'stockist_id'     => $_POST['stockist_id'] ?? '',
+        'settlement_date' => !empty($_POST['settlement_date']) ? $_POST['settlement_date'] : date('Y-m-d')
+    ];
+
+    echo json_encode(['success' => true]);
     exit;
 }
 }

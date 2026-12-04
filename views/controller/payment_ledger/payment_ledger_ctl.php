@@ -133,5 +133,24 @@ class payment_ledger_ctl
         // Load the view
         include 'view/report/drc_ledger.php';
     }
+
+    public function current_out()
+    {
+        // Start session if not already started
+        if (session_status() == PHP_SESSION_NONE) {
+            session_start();
+        }
+
+        // Retrieve variables from session as mentioned in your prompt
+        $mr_id = $_SESSION['mr_id'] ?? 0;
+        $hq_id = $_SESSION['hq_id'] ?? 0;
+
+        $order_data = ['stockist_id' => ''];
+
+        // Fetch stockists for the MR dropdown
+        $stockists = $this->model->getStockists($mr_id);
+
+        include 'view/Meeting/current_out.php';
+    }
 }
 ?>

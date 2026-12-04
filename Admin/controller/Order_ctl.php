@@ -11,24 +11,42 @@ class OrderController
         $this->model = new OrderModel($con);
     }
 
-   public function index()
+    public function index()
     {
-        // 1. Capture the filter data from the URL
-        $filters = [
-            'state_id'   => $_GET['state_id'] ?? '',
-            'hq_id'      => $_GET['hq_id'] ?? '',
-            'order_date' => $_GET['order_date'] ?? ''
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+
+        // Reset session filters
+        if (isset($_GET['reset']) && $_GET['reset'] == '1') {
+            unset($_SESSION['order_list_filters']);
+            header('Location: ' . BASE_URL . 'Order/index');
+            exit;
+        }
+
+        // Save filter form submissions to session
+        if (isset($_GET['state_id']) || isset($_GET['hq_id']) || isset($_GET['order_date']) || isset($_GET['status'])) {
+            $_SESSION['order_list_filters'] = [
+                'state_id'   => $_GET['state_id'] ?? '',
+                'hq_id'      => $_GET['hq_id'] ?? '',
+                'order_date' => $_GET['order_date'] ?? '',
+                'status'     => $_GET['status'] ?? ''
+            ];
+        }
+
+        // Load active filters from session
+        $filters = $_SESSION['order_list_filters'] ?? [
+            'state_id'   => '',
+            'hq_id'      => '',
+            'order_date' => '',
+            'status'     => ''
         ];
 
-        // 2. Fetch dropdown lists
-        $states = $this->model->getStates();
-        $hq  = $this->model->getHQ();
+        $states      = $this->model->getStates();
+        $hq          = $this->model->getHQ();
         $getStockist = $this->model->getStockist();
-        
-        // 3. Pass the filters INTO the getOrders method!
-        $orders = $this->model->getOrders($filters);
-        
-        // Load the order list view
+        $orders      = $this->model->getOrders($filters);
+
         include 'view/Order/index.php';
     }
 

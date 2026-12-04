@@ -68,6 +68,7 @@ class asm_com_mdl {
         // Fix: Removed inline SQL comments to prevent accidental truncation of the query
         $query = "
             SELECT 
+            s.commission_rate AS commission_percent,
                 si.inward_id,
                 si.inward_no,
                 DATE(si.created_at) as bill_date,
@@ -76,8 +77,7 @@ class asm_com_mdl {
                 si.grand_total,
                 si.paid_amt,
                 UPPER(si.pay_status) AS pay_status,
-                $rate AS commission_percent,
-                ROUND((si.business_value * ($rate / 100)), 2) AS commission_amount
+                ROUND((si.business_value * (s.commission_rate / 100)), 2) AS commission_amount
             FROM stock_inward si
             INNER JOIN stockists s ON si.stockist_id = s.stockist_id
             INNER JOIN headquarter h ON s.hq_id = h.headquarter_id
@@ -330,8 +330,8 @@ class asm_com_mdl {
                 si.grand_total,
                 si.paid_amt,
                 UPPER(si.pay_status) AS pay_status,
-                $rate AS commission_percent,
-                ROUND((si.sub_total * ($rate / 100)), 2) AS commission_amount,
+                s.commission_rate AS commission_percent,
+                ROUND((si.sub_total * (s.commission_rate / 100)), 2) AS commission_amount,
                 si.commission_asm_payout_id
             FROM stock_inward si
             INNER JOIN stockists s ON si.stockist_id = s.stockist_id
@@ -389,7 +389,7 @@ class asm_com_mdl {
             $stmt_asm->execute();
             $asm_data = $stmt_asm->get_result()->fetch_assoc();
             $stmt_asm->close();
-            $rate = $asm_data ? (float)$asm_data['commission_rate'] : 0.00;
+            // $rate = $asm_data ? (float)$asm_data['commission_rate'] : 0.00;
 
             $bill_ids = json_decode($bill_ids_json, true);
             $adjustments = json_decode($adjustments_json, true);
@@ -746,8 +746,8 @@ class asm_com_mdl {
         $sql = "
             SELECT si.inward_no, DATE_FORMAT(si.created_at, '%d %b %Y') as bill_date, 
                    s.stockist_name, si.sub_total as taxable_amount,
-                   ? as pts,
-                   ROUND((si.sub_total * (? / 100)), 2) as commission_amount
+                   s.commission_rate as pts,
+                   ROUND((si.sub_total * (s.commission_rate / 100)), 2) as commission_amount
             FROM stock_inward si
             INNER JOIN stockists s ON si.stockist_id = s.stockist_id
             INNER JOIN headquarter h ON s.hq_id = h.headquarter_id
@@ -757,7 +757,7 @@ class asm_com_mdl {
         $stmt_bills = $this->con->prepare($sql);
         
         // Bind the historical rate twice (once for display 'pts', once for math), then the ID
-        $stmt_bills->bind_param("ddi", $historical_rate, $historical_rate, $payout_id);
+        $stmt_bills->bind_param("i", $payout_id);
         
         $stmt_bills->execute();
         $res_bills = $stmt_bills->get_result();

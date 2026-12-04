@@ -241,6 +241,16 @@ switch($page)
     $controller = new AccountController($con);
     break;
 
+    case 'meeting':
+    include 'controller/Meeting/meeting_ctl.php';
+    $controller = new MeetingController($con);
+    break;
+
+     case 'item_ledger':
+    include 'controller/report/item_led_ctl.php';
+    $controller = new ItemLedger($con);
+    break;
+
 
     case 'dashboard':
     default:
