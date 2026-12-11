@@ -57,7 +57,7 @@ class ItemLedger_mdl
         $sql = "SELECT si.inward_date,
                        si.inward_no      AS bill_no,
                        st.stockist_name,
-                       pb.batch_no,
+                       pb.batch_no as batchno,
                        sid.qty,
                        sid.rate,
                        sid.	discount_percent AS discount,
@@ -67,7 +67,7 @@ class ItemLedger_mdl
                 FROM stock_inward_details sid
                 JOIN stock_inward si ON si.inward_id = sid.inward_id
                 JOIN stockists st    ON st.stockist_id = si.stockist_id
-                LEFT JOIN product_batches pb ON pb.batch_id = sid.batch_id
+                LEFT JOIN product_batches pb ON pb.batch_id = sid.batch_no
                 WHERE sid.p_id = ?
                   AND si.inward_date BETWEEN ? AND ?";
         $types  = "iss";
@@ -79,7 +79,7 @@ class ItemLedger_mdl
             $params[] = $stockistId;
         }
         $sql .= " ORDER BY si.inward_date ASC, si.inward_id ASC";
-
+        echo $sql; // Debugging: print the SQL query
         $stmt = $this->db->prepare($sql);
         $stmt->bind_param($types, ...$params);
         $stmt->execute();

@@ -299,9 +299,15 @@ if ($ROW['status'] !== 'Processed'){ ?>
                                     <label class="form-label fw-bold small">E-Way Bill</label>
                                     <input type="text" name="eway_bill" class="form-control" value="<?= $ROW['eway_bill'] ?? ''; ?>" placeholder="E-Way Bill No.">
                                 </div>
-                                <div class="col-md-3">
-                                    <label class="form-label fw-bold small">Vehicle No.</label>
-                                    <input type="text" name="vehicle_no" class="form-control" value="<?= $ROW['vehicle_no'] ?? ''; ?>" placeholder="Vehicle Number">
+                                 <div class="col-md-3">
+                                    <div class="form-check form-switch mt-4">
+                                        <label class="form-check-label fw-semibold text-primary" for="inc_bill">
+                                         Incentive Bill
+                                        </label>
+                                        <input class="form-check-input" type="checkbox" id="inc_bill" name="inc_bill" value="1"
+                                            <?= !empty($ROW['inc_bill']) ? 'checked' : '' ?>>
+                                        
+                                    </div>
                                 </div>
                               <div class="col-md-3">
                                         <label class="form-label fw-bold small">Transport Name</label>
@@ -478,8 +484,9 @@ if ($ROW['status'] !== 'Processed'){ ?>
 <?php include 'view/layout/footer.php'; ?>
 
 <script>
-$(document).ready(function(){
+    $(document).ready(function(){
 
+    let hasUnsavedChanges = false;
     /* ============================================================
     ADD PRODUCT — entry row (Product → Batch → auto-fill → Amount)
     ============================================================ */
@@ -998,7 +1005,7 @@ $(document).ready(function(){
     /* ============================================================
        UNSAVED CHANGES TRACKER (Protects Dispatch Button)
        ============================================================ */
-    let hasUnsavedChanges = false;
+
 
    
    // 1. Detect if any input, select, or textarea is changed manually by a REAL USER
@@ -1020,17 +1027,7 @@ $(document).ready(function(){
         // ... rest of your existing code ...
     });
 
-    // 3. Detect if a row is removed (Add this inside your existing remove-row click function)
-    $(document).on('click', '.remove-row', function(){
-        if(confirm('Remove this item from the order?')) {
-            let removedBatchId = $(this).closest('tr').find('.batch-select').val();
-            $(this).closest('tr').remove();
-            
-            hasUnsavedChanges = true; // <--- ADD THIS LINE
-            
-            // ... rest of your existing code ...
-        }
-    });
+
 
     // 4. The Dispatch Button Logic
     $('#btn-dispatch').on('click', function() {

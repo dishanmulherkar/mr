@@ -52,112 +52,84 @@ class payment_ledger_mdl
         return $res ? mysqli_fetch_assoc($res) : null;
     }
 
-// Filtered to show debt and credit advance transactions
+    // Filtered to show debt and credit advance transactions
 
-// Filtered to show debt and credit advance transactions
-public function getReport($stockist_id, $from_date, $to_date)
-{
-    $stockist_id = (int)$stockist_id;
-    $from_date   = mysqli_real_escape_string($this->con, $from_date);
-    $to_date     = mysqli_real_escape_string($this->con, $to_date);
+    // Shared by both functions so they always follow the same rules
+    private function ledgerBaseSql($stockist_id)
+    {
+        $stockist_id = (int)$stockist_id;
 
-    $sql = "SELECT 
-                pl.*, 
-                si.inward_no, 
-                pd.id AS pay_id, 
-                COALESCE(pd.payment_method, CASE WHEN pl.notes LIKE '%CD on Invoice%' THEN 'Cash Discount' ELSE NULL END) AS payment_method, 
-                b.bank_name,
-                COALESCE(pd.payment_date, DATE(pl.created_at)) AS payment_date
-            FROM payment_ledgers pl 
-
-            -- 1. Join stock_inward for:
-            --    a) Normal bills ('bill_added')
-            --    b) CD entries (where transaction_type = 'payment_made' but reference_id is inward_id)
-            LEFT JOIN stock_inward si 
-                ON si.inward_id = pl.reference_id 
-                AND (
-                    pl.transaction_type = 'bill_added' 
-                    OR pl.notes LIKE '%CD on Invoice%'
-                )
-
-            -- 2. Join payment_details ONLY for actual payment entries (excluding CD discount entries)
-            LEFT JOIN payment_details pd 
-                ON pd.id = pl.reference_id 
-                AND pl.transaction_type = 'payment_made'
-                AND pl.notes NOT LIKE '%CD on Invoice%'
-
-            LEFT JOIN banks b 
-                ON b.bank_id = pd.bank_id
-
-            WHERE pl.stockist_id = '$stockist_id' 
-              AND pl.ledger_type IN ('debt', 'credit')
-              AND pl.transaction_type IN (
-                  'opening_balance', 
-                  'bill_added', 
-                  'payment_made', 
-                  'mrc_settlement', 
-                  'drc_settlement', 
-                  'asm_settlement', 
-                  'settled_to_bill'
-              )
-              AND (
-                  pl.transaction_type = 'opening_balance' 
-                  OR (DATE(pl.created_at) >= '$from_date' AND DATE(pl.created_at) <= '$to_date')
-              )
-            ORDER BY 
-                CASE WHEN pl.transaction_type = 'opening_balance' THEN 0 ELSE 1 END ASC,
-                COALESCE(pd.payment_date, DATE(pl.created_at)) ASC, 
-                pl.id ASC";
-            
-    return mysqli_query($this->con, $sql);
-}
-
-// Opening balance calculation including advance credits prior to $from_date
-public function getOpeningBalance($stockist_id, $from_date)
-{
-    $stockist_id = (int)$stockist_id;
-    $from_date   = mysqli_real_escape_string($this->con, $from_date);
-
-    $sql = "SELECT 
-                -- Increases due balance (Pending/Bills)
-                SUM(CASE 
-                    WHEN balance_action = 'increase' THEN amount 
-                    WHEN balance_action IS NULL AND transaction_type = 'bill_added' THEN amount 
-                    ELSE 0 
-                END) AS total_inc,
-
-                -- Decreases due balance (Advance credits/Payments/Settlements)
-                SUM(CASE 
-                    WHEN balance_action = 'decrease' THEN amount 
-                    WHEN balance_action IS NULL AND transaction_type IN ('payment_made', 'mrc_settlement', 'drc_settlement', 'asm_settlement', 'settled_to_bill') THEN amount 
-                    ELSE 0 
-                END) AS total_dec
-
-            FROM payment_ledgers 
-            WHERE stockist_id = '$stockist_id' 
-              -- Fixed: removed 'pl.' prefix
-              AND ledger_type IN ('debt', 'credit')
-              AND transaction_type IN (
-                  'opening_balance', 
-                  'bill_added', 
-                  'payment_made', 
-                  'mrc_settlement', 
-                  'drc_settlement', 
-                  'asm_settlement', 
-                  'settled_to_bill'
-              )
-              AND DATE(created_at) < '$from_date'";
-    
-    $res = mysqli_query($this->con, $sql);
-    if ($res && $row = mysqli_fetch_assoc($res)) {
-        $inc = (float)$row['total_inc'];
-        $dec = (float)$row['total_dec'];
-        
-        // Positive = Due/Receivable, Negative = Advance/Credit
-        return round($inc - $dec, 2);
+        return "FROM payment_ledgers pl
+                LEFT JOIN stock_inward si
+                    ON si.inward_id = pl.reference_id
+                    AND (pl.transaction_type = 'bill_added'
+                        OR COALESCE(pl.notes, '') LIKE '%CD on Invoice%')
+                LEFT JOIN payment_details pd
+                    ON pd.id = pl.reference_id
+                    AND pl.transaction_type = 'payment_made'
+                    AND COALESCE(pl.notes, '') NOT LIKE '%CD on Invoice%'
+                LEFT JOIN banks b
+                    ON b.bank_id = pd.bank_id
+                WHERE pl.stockist_id = $stockist_id
+                AND pl.ledger_type IN ('debt', 'credit')
+                AND pl.transaction_type IN (
+                    'opening_balance', 'bill_added', 'payment_made',
+                    'mrc_settlement', 'drc_settlement',
+                    'asm_settlement', 'settled_to_bill'
+                )";
     }
-    return 0.00;
-}
+
+    public function getReport($stockist_id, $from_date, $to_date)
+    {
+        $from_date = mysqli_real_escape_string($this->con, $from_date);
+        $to_date   = mysqli_real_escape_string($this->con, $to_date);
+        $txn_date  = "COALESCE(pd.payment_date, DATE(pl.created_at))";
+
+        // opening_balance rows are left out: they are part of getOpeningBalance()
+        $sql = "SELECT
+                    pl.*,
+                    si.inward_no,
+                    pd.id AS pay_id,
+                    COALESCE(pd.payment_method,
+                        CASE WHEN pl.notes LIKE '%CD on Invoice%' THEN 'Cash Discount' END
+                    ) AS payment_method,
+                    b.bank_name,
+                    $txn_date AS payment_date
+                " . $this->ledgerBaseSql($stockist_id) . "
+                AND pl.transaction_type <> 'opening_balance'
+                AND $txn_date BETWEEN '$from_date' AND '$to_date'
+                ORDER BY $txn_date ASC, pl.id ASC";
+
+        return mysqli_query($this->con, $sql);
+    }
+
+    public function getOpeningBalance($stockist_id, $from_date)
+    {
+        $from_date = mysqli_real_escape_string($this->con, $from_date);
+        $txn_date  = "COALESCE(pd.payment_date, DATE(pl.created_at))";
+
+        $action = "COALESCE(NULLIF(pl.balance_action, ''),
+                    CASE WHEN pl.transaction_type IN ('opening_balance', 'bill_added')
+                        THEN 'increase' ELSE 'decrease' END)";
+
+        $sql = "SELECT COALESCE(SUM(
+                    CASE $action
+                        WHEN 'increase' THEN pl.amount
+                        WHEN 'decrease' THEN -pl.amount
+                        ELSE 0
+                    END), 0) AS opening
+                " . $this->ledgerBaseSql($stockist_id) . "
+                AND (pl.transaction_type = 'opening_balance'
+                    OR $txn_date < '$from_date')";
+
+        $res = mysqli_query($this->con, $sql);
+        if (!$res) {
+            throw new RuntimeException(mysqli_error($this->con));
+        }
+        $row = mysqli_fetch_assoc($res);
+
+        return round((float)$row['opening'], 2); // + = due, - = advance
+    }
    // ==========================================
     // MR Commission (MRC) Report (Grouped by Ref ID)
     // ==========================================
@@ -289,10 +261,7 @@ public function getOpeningBalance($stockist_id, $from_date)
         
         return 0.00;
     }
-   // ==========================================
-    // DR Commission (DRC) Report
     // ==========================================
-  // ==========================================
     // DR Commission (DRC) Report
     // ==========================================
     public function getReportdrc($hq_id, $from_date, $to_date)
@@ -347,87 +316,87 @@ public function getOpeningBalance($stockist_id, $from_date)
     // Opening balance calculation for DRC Wallet
     // ==========================================
    public function getOpeningBalancedrc($mr_id, $from_date)
-{
-    $mr_id     = (int)$mr_id;
-    $from_date = mysqli_real_escape_string($this->con, $from_date);
-
-    $sql = "SELECT 
-                SUM(CASE WHEN LOWER(p.balance_action) = 'increase' THEN p.amount ELSE 0 END) AS total_inc,
-                SUM(CASE WHEN LOWER(p.balance_action) = 'decrease' THEN p.amount ELSE 0 END) AS total_dec
-            FROM payment_ledgers p
-            WHERE p.user_id = ?
-              AND p.ledger_type = 'drc_wallet'
-              AND (
-                  p.transaction_type = 'opening_balance'
-                  OR DATE(p.created_at) < ?
-              )";
-
-    $stmt = $this->con->prepare($sql);
-    $stmt->bind_param("is", $mr_id, $from_date);
-    $stmt->execute();
-    $res = $stmt->get_result();
-
-    if ($res && $row = $res->fetch_assoc()) {
-        $inc = (float)$row['total_inc'];
-        $dec = (float)$row['total_dec'];
-
-        return round($inc - $dec, 2);
-    }
-
-    return 0.00;
-}
-   // ==========================================
-    // ASM Commission (ASM) Report
-    // ==========================================
- public function getReportasm($hq_id, $from_date, $to_date)
     {
-        $sql = "SELECT 
-                    MIN(p.id) AS id,
-                    p.user_id,
-                    IF(COUNT(p.id) > 1, 0, MAX(p.stockist_id)) AS stockist_id,
-                    p.ledger_type,
-                    p.transaction_type,
-                    p.reference_id,
-                    SUM(p.amount) AS amount,
-                    p.balance_action,
-                    
-                    -- If multiple rows are merged, rename the note to indicate it's a combined payout
-                    IF(COUNT(p.id) > 1, CONCAT('ASM Commission Earned (Payout #', p.reference_id, ')'), MAX(p.notes)) AS notes,
-                    
-                    MIN(p.created_at) AS created_at,
-                    MAX(p.updated_at) AS updated_at,
-                    
-                    -- Fallback the stockist name to 'Combined Payout' if old rows are merged
-                    IF(COUNT(p.id) > 1, 'Combined Payout / General', COALESCE(MAX(s.stockist_name), 'Combined Payout / General')) AS stockist_name,
-                    MAX(si.inward_no) AS settled_bill_no,
-                    
-                    -- Set outstanding debt to 0 if it's a combined row, otherwise run the subquery
-                    IF(COUNT(p.id) > 1, 0, MAX((
-                        SELECT 
-                            ROUND(COALESCE(SUM(CASE WHEN LOWER(balance_action) IN ('increase', 'increase_debt') OR LOWER(transaction_type) IN ('bill_added', 'opening_balance', 'debit_note') THEN amount ELSE 0 END), 0)) - 
-                            ROUND(COALESCE(SUM(CASE WHEN LOWER(balance_action) IN ('decrease', 'decrease_debt') OR LOWER(transaction_type) IN ('payment_made', 'credit_note', 'discount', 'payment', 'mrc_settlement', 'drc_settlement', 'settled_to_bill') THEN amount ELSE 0 END), 0))
-                        FROM payment_ledgers 
-                        WHERE stockist_id = p.stockist_id AND stockist_id > 0 AND ledger_type = 'debt'
-                    ))) AS stockist_outstanding
+        $mr_id     = (int)$mr_id;
+        $from_date = mysqli_real_escape_string($this->con, $from_date);
 
+        $sql = "SELECT 
+                    SUM(CASE WHEN LOWER(p.balance_action) = 'increase' THEN p.amount ELSE 0 END) AS total_inc,
+                    SUM(CASE WHEN LOWER(p.balance_action) = 'decrease' THEN p.amount ELSE 0 END) AS total_dec
                 FROM payment_ledgers p
-                LEFT JOIN stockists s ON p.stockist_id = s.stockist_id
-                LEFT JOIN stock_inward si ON p.reference_id = si.inward_id AND p.transaction_type IN ('mrc_settlement', 'settled_to_bill')
-                
-                WHERE p.user_id = ? 
-                AND p.ledger_type = 'asm_wallet'
-                AND DATE(p.created_at) >= ? 
-                AND DATE(p.created_at) <= ?
-                
-                -- Grouping by these columns merges old split records while keeping math accurate
-                GROUP BY p.user_id, p.ledger_type, p.transaction_type, p.reference_id, p.balance_action, DATE(p.created_at)
-                ORDER BY created_at ASC, id ASC";
-                
+                WHERE p.user_id = ?
+                AND p.ledger_type = 'drc_wallet'
+                AND (
+                    p.transaction_type = 'opening_balance'
+                    OR DATE(p.created_at) < ?
+                )";
+
         $stmt = $this->con->prepare($sql);
-        $stmt->bind_param("iss", $hq_id, $from_date, $to_date);
+        $stmt->bind_param("is", $mr_id, $from_date);
         $stmt->execute();
-        return $stmt->get_result();
+        $res = $stmt->get_result();
+
+        if ($res && $row = $res->fetch_assoc()) {
+            $inc = (float)$row['total_inc'];
+            $dec = (float)$row['total_dec'];
+
+            return round($inc - $dec, 2);
+        }
+
+        return 0.00;
     }
+    // ==========================================
+        // ASM Commission (ASM) Report
+        // ==========================================
+    public function getReportasm($hq_id, $from_date, $to_date)
+        {
+            $sql = "SELECT 
+                        MIN(p.id) AS id,
+                        p.user_id,
+                        IF(COUNT(p.id) > 1, 0, MAX(p.stockist_id)) AS stockist_id,
+                        p.ledger_type,
+                        p.transaction_type,
+                        p.reference_id,
+                        SUM(p.amount) AS amount,
+                        p.balance_action,
+                        
+                        -- If multiple rows are merged, rename the note to indicate it's a combined payout
+                        IF(COUNT(p.id) > 1, CONCAT('ASM Commission Earned (Payout #', p.reference_id, ')'), MAX(p.notes)) AS notes,
+                        
+                        MIN(p.created_at) AS created_at,
+                        MAX(p.updated_at) AS updated_at,
+                        
+                        -- Fallback the stockist name to 'Combined Payout' if old rows are merged
+                        IF(COUNT(p.id) > 1, 'Combined Payout / General', COALESCE(MAX(s.stockist_name), 'Combined Payout / General')) AS stockist_name,
+                        MAX(si.inward_no) AS settled_bill_no,
+                        
+                        -- Set outstanding debt to 0 if it's a combined row, otherwise run the subquery
+                        IF(COUNT(p.id) > 1, 0, MAX((
+                            SELECT 
+                                ROUND(COALESCE(SUM(CASE WHEN LOWER(balance_action) IN ('increase', 'increase_debt') OR LOWER(transaction_type) IN ('bill_added', 'opening_balance', 'debit_note') THEN amount ELSE 0 END), 0)) - 
+                                ROUND(COALESCE(SUM(CASE WHEN LOWER(balance_action) IN ('decrease', 'decrease_debt') OR LOWER(transaction_type) IN ('payment_made', 'credit_note', 'discount', 'payment', 'mrc_settlement', 'drc_settlement', 'settled_to_bill') THEN amount ELSE 0 END), 0))
+                            FROM payment_ledgers 
+                            WHERE stockist_id = p.stockist_id AND stockist_id > 0 AND ledger_type = 'debt'
+                        ))) AS stockist_outstanding
+
+                    FROM payment_ledgers p
+                    LEFT JOIN stockists s ON p.stockist_id = s.stockist_id
+                    LEFT JOIN stock_inward si ON p.reference_id = si.inward_id AND p.transaction_type IN ('mrc_settlement', 'settled_to_bill')
+                    
+                    WHERE p.user_id = ? 
+                    AND p.ledger_type = 'asm_wallet'
+                    AND DATE(p.created_at) >= ? 
+                    AND DATE(p.created_at) <= ?
+                    
+                    -- Grouping by these columns merges old split records while keeping math accurate
+                    GROUP BY p.user_id, p.ledger_type, p.transaction_type, p.reference_id, p.balance_action, DATE(p.created_at)
+                    ORDER BY created_at ASC, id ASC";
+                    
+            $stmt = $this->con->prepare($sql);
+            $stmt->bind_param("iss", $hq_id, $from_date, $to_date);
+            $stmt->execute();
+            return $stmt->get_result();
+        }
 
    // ==========================================
     // Opening balance calculation for ASM Wallet

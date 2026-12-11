@@ -25,7 +25,7 @@ class StockInwardModel
                 batch_id,
                 product_id,
                 batch_no,
-                pts
+                sale_rate as pts
             FROM product_batches
             WHERE status='1'
             ORDER BY batch_no ASC
@@ -168,7 +168,7 @@ class StockInwardModel
                     }
 
                     $rate_q = mysqli_query($this->con,"
-                        SELECT pts
+                        SELECT  sale_rate as pts
                         FROM product_batches
                         WHERE batch_id='$batch_id'
                         AND product_id='$p_id'
@@ -289,38 +289,152 @@ class StockInwardModel
             }
         }
         
-        public function getProductsByState($state_id)
-        {
-            $state_id = intval($state_id);
+         // 1. Get Products only available in this Stockist's inventory
+    public function getProductsByStockist($stockist_id)
+    {
+        $stockist_id = (int)$stockist_id;
+        $query = mysqli_query($this->con, "
+            SELECT p.p_id, p.product_name 
+            FROM stock_ledger sl
+            INNER JOIN products p ON sl.p_id = p.p_id
+            WHERE sl.stockist_id = '$stockist_id' 
+              AND sl.stockist_type = 'STOCKIST'
+            GROUP BY sl.p_id
+            HAVING (SUM(sl.qty_in) - SUM(sl.qty_out)) > 0
+            ORDER BY p.product_name ASC
+        ");
 
-            $sql = "
-                SELECT
-                    p.p_id,
-                    p.product_code,
-                    p.product_name,
-                    pb.batch_id,
-                    pb.batch_no,
-                    pb.pts
-                FROM product_batches pb
-                INNER JOIN products p
-                    ON p.p_id = pb.product_id
-                WHERE pb.state_id='$state_id'
-                ORDER BY p.product_code,pb.batch_no
-            ";
+        $html = '<option value="">Select Product</option>';
+        while ($row = mysqli_fetch_assoc($query)) {
+            $html .= '<option value="'.$row['p_id'].'">'.$row['product_name'].'</option>';
+        }
+        return $html;
+    }
 
-            return mysqli_query($this->con,$sql);
+    // 2. Get Batches only available for this Product in this Stockist's inventory
+    public function getBatchesByStockistProduct($product_id, $stockist_id)
+    {
+        $product_id = (int)$product_id;
+        $stockist_id = (int)$stockist_id;
+
+        $query = mysqli_query($this->con, "
+            SELECT pb.batch_id, pb.batch_no, pb.expiry_date, 
+                   (SUM(sl.qty_in) - SUM(sl.qty_out)) as available_stock
+            FROM stock_ledger sl
+            INNER JOIN product_batches pb ON sl.batch_id = pb.batch_id
+            WHERE sl.p_id = '$product_id' 
+              AND sl.stockist_id = '$stockist_id' 
+              AND sl.stockist_type = 'STOCKIST'
+            GROUP BY sl.batch_id
+            HAVING available_stock > 0
+            ORDER BY pb.batch_no ASC
+        ");
+
+        $html = '<option value="">Select Batch</option>';
+        while ($row = mysqli_fetch_assoc($query)) {
+            // Optional: You can show the available stock inside the dropdown label for better UI
+            $html .= '<option value="'.$row['batch_id'].'">'.$row['batch_no'].' (Stock: '.$row['available_stock'].')</option>';
+        }
+        return $html;
+    }
+
+    public function getCurrentStock($product_id, $batch_id, $stockist_id)
+    {
+        $product_id = (int)$product_id;
+        $batch_id = (int)$batch_id;
+        $stockist_id = (int)$stockist_id;
+
+        $query = mysqli_query($this->con, "
+            SELECT (SUM(qty_in) - SUM(qty_out)) as available_stock 
+            FROM stock_ledger 
+            WHERE p_id = '$product_id' 
+            AND batch_id = '$batch_id' 
+            AND stockist_id = '$stockist_id'
+            AND stockist_type = 'STOCKIST'
+        ");
+        
+        $result = mysqli_fetch_assoc($query);
+        return $result['available_stock'] ?? 0;
+    }
+
+
+    public function saveOrUpdateBatch($data)
+{
+    $product_id  = (int)$data['product_id'];
+    $batch       = mysqli_real_escape_string($this->con, $data['batch_no']);
+    $rate        = (float)$data['rate'];
+    $srate       = (float)$data['srate'];
+    $tax         = (float)$data['tax'];
+    $stax        = (float)$data['stax'];
+    $mrp         = (float)$data['mrp'];
+    $disc        = (float)$data['disc'];
+    $expiry_date = !empty($data['expiry_date']) ? "'" . mysqli_real_escape_string($this->con, $data['expiry_date']) . "'" : "NULL";
+
+    $actual_batch_id = 0;
+
+    $check_batch = mysqli_query($this->con, "
+        SELECT batch_id FROM product_batches 
+        WHERE product_id = '$product_id' AND batch_no = '$batch' 
+        LIMIT 1
+    ");
+
+    if (mysqli_num_rows($check_batch) > 0) {
+        $row = mysqli_fetch_assoc($check_batch);
+        $actual_batch_id = (int)$row['batch_id'];
+
+        $update_batch = "
+            UPDATE product_batches SET 
+                purchase_rate = '$rate',
+                purchase_tax  = '$tax',
+                sale_rate     = '$srate',
+                sale_tax      = '$stax',
+                expiry_date   = $expiry_date,
+                mrp           = '$mrp',
+                disc          = '$disc',
+                status        = 'Active'
+            WHERE batch_id    = '$actual_batch_id'
+        ";
+
+        if (!mysqli_query($this->con, $update_batch)) {
+            return [
+                'status'  => 'error', 
+                'message' => 'Failed to update product batches: ' . mysqli_error($this->con)
+            ];
         }
 
-        public function getStateBatches($state_id)
-        {
-            $state_id = intval($state_id);
+        return [
+            'status'   => 'success',
+            'batch_id' => $actual_batch_id,
+            'batch_no' => $batch,
+            'action'   => 'updated'
+        ];
+    } else {
+        $insert_batch = "
+            INSERT INTO product_batches (
+                product_id, batch_no, status, purchase_rate, purchase_tax, 
+                sale_rate, sale_tax, expiry_date, mrp, disc
+            ) VALUES (
+                '$product_id', '$batch', 'Active', '$rate', '$tax', 
+                '$srate', '$stax', $expiry_date, '$mrp', '$disc'
+            )
+        ";
 
-            return mysqli_query($this->con,"
-                SELECT DISTINCT batch_no
-                FROM product_batches
-                WHERE state_id='$state_id'
-                ORDER BY batch_no
-            ");
+        if (!mysqli_query($this->con, $insert_batch)) {
+            return [
+                'status'  => 'error', 
+                'message' => 'Failed to insert product batches: ' . mysqli_error($this->con)
+            ];
         }
 
+        $actual_batch_id = mysqli_insert_id($this->con);
+
+        return [
+            'status'   => 'success',
+            'batch_id' => $actual_batch_id,
+            'batch_no' => $batch,
+            'action'   => 'inserted'
+        ];
+    }
+}
+       
 }

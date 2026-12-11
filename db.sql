@@ -708,3 +708,103 @@ ALTER TABLE `mr_users`
 
   ALTER TABLE `mr_users` 
 ADD COLUMN `fy_primary_sale` VARCHAR(20) NULL DEFAULT 'FY 2026-27' AFTER `primary_op`;
+
+
+-- 25 -11-  
+ALTER TABLE stockists
+ADD COLUMN is_hand_delivery TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = Hand Delivery (4% CD), 0 = Other (2% CD)';
+
+
+ALTER TABLE stock_inward 
+  ADD COLUMN cd_applied_percent TINYINT NOT NULL DEFAULT 0 AFTER cd_earned_amt;
+
+-- Backfill: bills that already carry CD start with the same value
+UPDATE stock_inward SET cd_applied_percent = cd_percent;
+
+
+-- 1. Main Meeting Header Table
+CREATE TABLE `meetings` (
+  `meeting_id` INT(11) NOT NULL AUTO_INCREMENT,
+  `meeting_no` VARCHAR(50) DEFAULT NULL,
+  `state_id` INT(11) NOT NULL,
+  `hq_id` INT(11) NOT NULL,
+  `mr_id` INT(11) DEFAULT NULL,
+  `stockist_id` INT(11) NOT NULL,
+  `meeting_date` DATE NOT NULL,
+  `bills_net_total` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  `adjustments_total` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  `final_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  `notes` TEXT DEFAULT NULL,
+  `status` ENUM('Draft', 'Completed', 'Cancelled') NOT NULL DEFAULT 'Draft',
+  `created_by` INT(11) DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`meeting_id`),
+  KEY `idx_hq_id` (`hq_id`),
+  KEY `idx_stockist_id` (`stockist_id`),
+  KEY `idx_meeting_date` (`meeting_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 2. Selected Bills Breakdown Table
+CREATE TABLE `meeting_bills` (
+  `id` INT(11) NOT NULL AUTO_INCREMENT,
+  `meeting_id` INT(11) NOT NULL,
+  `inward_id` INT(11) NOT NULL DEFAULT 0,
+  `inward_no` VARCHAR(50) DEFAULT NULL,
+  `pending_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  `cd_deducted` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  `penalty_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  `net_payable` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  PRIMARY KEY (`id`),
+  KEY `idx_meeting_id` (`meeting_id`),
+  KEY `idx_inward_id` (`inward_id`),
+  CONSTRAINT `fk_meeting_bills_meeting` FOREIGN KEY (`meeting_id`) REFERENCES `meetings` (`meeting_id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 3. Additions & Deductions Table
+CREATE TABLE `meeting_adjustments` (
+  `id` INT(11) NOT NULL AUTO_INCREMENT,
+  `meeting_id` INT(11) NOT NULL,
+  `description` VARCHAR(255) DEFAULT NULL,
+  `adj_type` ENUM('+', '-') NOT NULL DEFAULT '-',
+  `amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  PRIMARY KEY (`id`),
+  KEY `idx_meeting_id` (`meeting_id`),
+  CONSTRAINT `fk_meeting_adj_meeting` FOREIGN KEY (`meeting_id`) REFERENCES `meetings` (`meeting_id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+ALTER TABLE `stockists`
+ADD COLUMN `target` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `commission_rate`;
+
+
+ALTER TABLE meeting_adjustments 
+ADD COLUMN adj_category VARCHAR(50) NULL DEFAULT NULL AFTER adj_type;
+
+ALTER TABLE `meeting_bills`
+  ADD COLUMN `net_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `inward_no`,
+  ADD COLUMN `paid_amt`   DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `net_amount`;
+
+
+-- 04-12-26  
+  ALTER TABLE payment_ledgers
+MODIFY ledger_type
+ENUM('debt','credit','mrc_wallet','drc_wallet','asm_wallet','drc_distri_wallet') NOT NULL;
+
+ALTER TABLE stock_inward 
+ADD COLUMN inc_bill TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = Incentive Bill, 0 = Regular Bill';
+
+-- 10-12-26 ---
+ALTER TABLE payment_ledgers 
+MODIFY COLUMN transaction_type ENUM(
+    'bill_added',
+    'payment_made',
+    'mrc_settlement',
+    'drc_settlement',
+    'commission_earned',
+    'settled_to_bill',
+    'paid_to_bank',
+    'asm_settlement',
+    'opening_balance',
+    'drc_distribution'
+) NOT NULL;

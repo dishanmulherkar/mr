@@ -203,9 +203,7 @@ switch($page)
 
 
     case 'meeting':
-
     include 'controller/Meeting/meeting_ctl.php';
-
     $controller = new MeetingController($con);
 
         if (method_exists($controller, $action)) {
@@ -214,6 +212,19 @@ switch($page)
         $controller->index();
     }
     exit;
+
+    case 'drc':
+    include 'controller/Drc/Drc_ctl.php';
+    $controller = new drc_settlement_ctl($con);
+
+        if (method_exists($controller, $action)) {
+        $controller->$action($id);
+    } else {
+        $controller->index();
+    }
+    exit;
+
+
 
 
     case 'dashboard':

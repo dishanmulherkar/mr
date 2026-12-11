@@ -172,7 +172,8 @@ class OrderModel
                 s.credit_days AS stockist_credit_days,
                 s.dispatch_to AS stockist_dispatch_to,
                 ss.state as super_stockist_state,
-                s.state as stockist_state
+                s.state as stockist_state,
+                si.inc_bill
             FROM orders o
             LEFT JOIN mr_users m ON m.m_id = o.mr_id
             INNER JOIN headquarter h ON h.headquarter_id = m.hq_id
@@ -389,6 +390,99 @@ class OrderModel
             'reused'     => false
         ];
     }
+
+    private function applyAdvanceToBill($stockist_id, $mr_id, $inward_id, $inward_no, $grand_total, $business_value, $cd_percent)
+    {
+        $grand_total = round((float)$grand_total, 2);
+        if ($grand_total <= 0) return 0.00;
+
+        $stmt = $this->con->prepare("
+            SELECT pl.id AS ledger_id, pl.transaction_type, pl.reference_id,
+                ROUND(pl.amount - COALESCE(SUM(pa.amount_allocated), 0), 2) AS available_advance
+            FROM payment_ledgers pl
+            LEFT JOIN payment_allocations pa ON pa.ledger_id = pl.id
+            WHERE pl.stockist_id = ?
+            AND pl.transaction_type IN ('opening_balance', 'payment_made')
+            AND (pl.ledger_type = 'credit' OR pl.balance_action = 'decrease')
+            AND (pl.notes IS NULL OR (
+                    pl.notes NOT LIKE '%CD on Invoice%'
+                    AND pl.notes NOT LIKE '%CD (Hand Delivery) on Invoice%'
+                    AND pl.notes NOT LIKE '%CD Reversed%'))
+            GROUP BY pl.id, pl.transaction_type, pl.reference_id, pl.amount, pl.created_at
+            HAVING available_advance >= 0.01
+            ORDER BY pl.created_at ASC, pl.id ASC
+        ");
+        $stmt->bind_param("i", $stockist_id);
+        $stmt->execute();
+        $advances = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+        $stmt->close();
+
+        $available = round(array_sum(array_column($advances, 'available_advance')), 2);
+        if ($available < 0.01) return 0.00;
+
+        // CD eligibility, based on the total advance
+        $earned      = 0.00;
+        $applied_pct = (int)$cd_percent;
+
+        if ($cd_percent <= 0 && $business_value > 0) {
+            $potential = round($business_value * 4 / 100, 2);
+            if ($available >= round($grand_total - $potential - 1.00, 2)) {
+                $earned      = $potential;
+                $applied_pct = 4;
+            }
+        }
+
+        // Allocate only the cash needed after CD
+        $required   = round($grand_total - $earned, 2);
+        $pending    = $required;
+        $paid       = 0.00;
+        $payment_id = 0;
+
+        $alloc = $this->con->prepare("INSERT INTO payment_allocations (ledger_id, inward_id, amount_allocated) VALUES (?, ?, ?)");
+        foreach ($advances as $adv) {
+            if ($pending < 0.01) break;
+
+            $ledger_id = (int)$adv['ledger_id'];
+            $amount    = round(min((float)$adv['available_advance'], $pending), 2);
+
+            $alloc->bind_param("iid", $ledger_id, $inward_id, $amount);
+            $alloc->execute();
+
+            $paid    = round($paid + $amount, 2);
+            $pending = round($pending - $amount, 2);
+
+            if ($adv['transaction_type'] === 'payment_made') {
+                $payment_id = (int)$adv['reference_id'];
+            }
+        }
+        $alloc->close();
+
+        $status = 'partial';
+        if ($pending <= 1.00) {
+            $status = 'paid';
+            $paid   = $required;   // same rounding as payment approval
+        }
+
+        if ($earned > 0) {
+            $notes = "4% CD on Invoice {$inward_no}" . ($payment_id ? " [PID:{$payment_id}]" : "") . ": ₹" . number_format($earned, 2);
+            $cd = $this->con->prepare("
+                INSERT INTO payment_ledgers (stockist_id, user_id, ledger_type, transaction_type, reference_id, amount, balance_action, notes)
+                VALUES (?, ?, 'debt', 'payment_made', ?, ?, 'decrease', ?)
+            ");
+            $cd->bind_param("iiids", $stockist_id, $mr_id, $inward_id, $earned, $notes);
+            $cd->execute();
+            $cd->close();
+        }
+
+        $upd = $this->con->prepare("UPDATE stock_inward SET paid_amt = ?, pay_status = ?, cd_applied_percent = ?, cd_earned_amt = ? WHERE inward_id = ?");
+        $upd->bind_param("dsidi", $paid, $status, $applied_pct, $earned, $inward_id);
+        $upd->execute();
+        $upd->close();
+
+        return $paid;
+    }
+
+
    public function processOrderApproval($data)
     {
         try {
@@ -434,6 +528,7 @@ class OrderModel
             $sgst             = (float)($data['sgst'] ?? 0);
             $igst             = (float)($data['igst'] ?? 0);
             $remarks          = $data['remarks'] ?? '';
+            $inc_bill         = (int)($data['inc_bill'] ?? 0);
 
             $sub_total            = 0;
             $total_business_value = 0; 
@@ -501,24 +596,24 @@ class OrderModel
                     admin_id, fy_id, inward_date, 
                     total_qty, sub_total, discount, gst_amount, other_charges, grand_total, round_off, 
                     cgst_amount, sgst_amount, igst_amount, remarks, cd_percent, business_value,
-                    paid_amt, pay_status
+                    paid_amt, pay_status,inc_bill
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?, ?, 
                     ?, ?, ?, ?, ?, 
                     ?, ?, ?, 
                     ?, ?, ?, ?, ?, ?, ?, 
                     ?, ?, ?, ?, ?, ?,
-                    0.00, 'unpaid'
+                    0.00, 'unpaid',?
                 )
             ");
             
             $stmt2->bind_param(
-            "siissiissssiiisddddddddddsdd",
+            "siissiissssiiisddddddddddsddi",
             $inward_no, $super_stockist_id, $stockist_id, $stockist_name, $gst_no, $mr_id, $order_id,
             $lr_no, $eway_bill_no, $vehicle_no, $transport_name, $credit_days,
             $admin_id, $fy_id, $inward_date,          // <-- changed
             $total_qty, $sub_total, $header_discount, $gst_amt, $other_charges, $rounded_net_amount, $round_off,
-            $cgst, $sgst, $igst, $remarks, $cd_percent, $total_business_value
+            $cgst, $sgst, $igst, $remarks, $cd_percent, $total_business_value, $inc_bill
         );
 
             $stmt2->execute();
@@ -548,71 +643,22 @@ class OrderModel
             // -----------------------------------------------------------------
             // 5. AUTO-DEDUCT AVAILABLE ADVANCE AGAINST THIS BILL (CORRECTED)
             // -----------------------------------------------------------------
-            $pending_on_bill       = round((float)$rounded_net_amount, 2);
-            $total_advance_settled = 0.00;
+            $total_advance_settled = $this->applyAdvanceToBill(
+                    $stockist_id, $mr_id, $inward_id, $inward_no,
+                    $rounded_net_amount, $total_business_value, $cd_percent
+                );
 
-            if ($pending_on_bill > 0) {
-                // Strict-mode safe query with rounding
-                $stmtAdv = $this->con->prepare("
-                    SELECT 
-                        pl.id AS ledger_id,
-                        pl.amount,
-                        COALESCE(SUM(pa.amount_allocated), 0) AS used_amount,
-                        ROUND(pl.amount - COALESCE(SUM(pa.amount_allocated), 0), 2) AS available_advance
-                    FROM payment_ledgers pl
-                    LEFT JOIN payment_allocations pa ON pa.ledger_id = pl.id
-                    WHERE pl.stockist_id = ? 
-                    AND (
-                        -- 1. Credit Opening Balance
-                        (pl.transaction_type = 'opening_balance' AND (pl.ledger_type = 'credit' OR pl.balance_action = 'decrease'))
-                        -- 2. Real Payment Receipts (excludes automatic CD discounts)
-                        OR (
-                            pl.transaction_type = 'payment_made' 
-                            AND (pl.ledger_type = 'credit' OR pl.balance_action = 'decrease')
-                            AND (pl.notes IS NULL OR (pl.notes NOT LIKE '%CD on Invoice%' AND pl.notes NOT LIKE '%CD Reversed%'))
-                        )
-                    )
-                    GROUP BY pl.id, pl.amount, pl.created_at
-                    HAVING available_advance >= 0.01
-                    ORDER BY pl.created_at ASC, pl.id ASC
-                ");
-                $stmtAdv->bind_param("i", $stockist_id);
-                $stmtAdv->execute();
-                $advRes = $stmtAdv->get_result();
+            $kept = array_filter(array_map('intval', $detail_ids));
 
-                // Prepare statement once outside the loop
-                $stmtAlloc = $this->con->prepare("
-                    INSERT INTO payment_allocations (ledger_id, inward_id, amount_allocated) 
-                    VALUES (?, ?, ?)
-                ");
-
-                while ($pending_on_bill >= 0.01 && ($advRow = $advRes->fetch_assoc())) {
-                    $adv_ledger_id     = (int)$advRow['ledger_id'];
-                    $available_advance = round((float)$advRow['available_advance'], 2);
-
-                    $settle_amount = round(min($available_advance, $pending_on_bill), 2);
-
-                    if ($settle_amount >= 0.01) {
-                        $stmtAlloc->bind_param("iid", $adv_ledger_id, $inward_id, $settle_amount);
-                        $stmtAlloc->execute();
-
-                        $total_advance_settled = round($total_advance_settled + $settle_amount, 2);
-                        $pending_on_bill       = round($pending_on_bill - $settle_amount, 2);
-                    }
-                }
-                
-                $stmtAlloc->close();
-                $stmtAdv->close();
-
-                // Update invoice status if any advance was settled
-                if ($total_advance_settled > 0) {
-                    $final_status = ($total_advance_settled >= $rounded_net_amount) ? 'paid' : 'partial';
-                    $stmtUpdateBill = $this->con->prepare("UPDATE stock_inward SET paid_amt = ?, pay_status = ? WHERE inward_id = ?");
-                    $stmtUpdateBill->bind_param("dsi", $total_advance_settled, $final_status, $inward_id);
-                    $stmtUpdateBill->execute();
-                    $stmtUpdateBill->close();
-                }
+            if (empty($approved_qtys) || array_sum(array_map('intval', $approved_qtys)) <= 0) {
+                throw new Exception("Order has no items to approve.");
             }
+
+            $sql = "DELETE FROM order_details WHERE order_id = $order_id";
+            if (!empty($kept)) {
+                $sql .= " AND detail_id NOT IN (" . implode(',', $kept) . ")";
+            }
+            $this->con->query($sql);
 
             // 6. Process Items and Stock Ledgers
             $stmt_update_item = $this->con->prepare("UPDATE order_details SET approved_qty = ?, batch_id = ?, rate = ?, discount = ?, gst = ?, amt = ?, net_total = ? WHERE detail_id = ?");
@@ -629,7 +675,16 @@ class OrderModel
             if (!empty($approved_qtys)) {
                 foreach ($approved_qtys as $key => $raw_qty) {
                     $qty = (int)$raw_qty;
-                    if ($qty <= 0) continue; 
+                    if ($qty <= 0) {
+                        if (!empty($detail_ids[$key])) {
+                            $zero_id = (int)$detail_ids[$key];
+                            $z = $this->con->prepare("UPDATE order_details SET approved_qty = 0, amt = 0, net_total = 0 WHERE detail_id = ? AND order_id = ?");
+                            $z->bind_param("ii", $zero_id, $order_id);
+                            $z->execute();
+                            $z->close();
+                        }
+                        continue;
+                    }
 
                     $detail_id  = !empty($detail_ids[$key]) ? (int)$detail_ids[$key] : null;
                     $product_id = (int)($product_ids[$key] ?? 0);
@@ -751,6 +806,7 @@ class OrderModel
             $sgst_amount     = (float)($data['sgst'] ?? 0);
             $igst_amount     = (float)($data['igst'] ?? 0);
             $remarks         = $data['remarks'] ?? '';
+            $inc_bill         = (int)($data['inc_bill'] ?? 0);
 
             $inward_id = 0;
             $stmt_inw = $this->con->prepare("SELECT inward_id FROM stock_inward WHERE order_id = ?");
@@ -761,6 +817,16 @@ class OrderModel
                 $inward_id = (int)$row_inw['inward_id'];
             }
             $stmt_inw->close();
+
+            if ($inward_id <= 0) {
+                throw new Exception("Bill not found.");
+            }
+
+            $q = $this->con->prepare("SELECT inward_no, mr_id, cd_penalty_amt FROM stock_inward WHERE inward_id = ? FOR UPDATE");
+            $q->bind_param("i", $inward_id);
+            $q->execute();
+            $bill = $q->get_result()->fetch_assoc();
+            $q->close();
 
             // 1. Delete previous stock ledger and detail records
             $stmt_del_ledger = $this->con->prepare("DELETE FROM stock_ledger WHERE reference_table = 'stock_inward' AND reference_id = ?");
@@ -819,14 +885,14 @@ class OrderModel
                 UPDATE stock_inward SET 
                     lr_no=?, eway_bill_no=?, vehicle_no=?, transport_name=?, credit_days=?, 
                     total_qty=?, sub_total=?, discount=?, gst_amount=?, other_charges=?, 
-                    grand_total=?, round_off=?, cgst_amount=?, sgst_amount=?, igst_amount=?, remarks=?, cd_percent=?, business_value=?
+                    grand_total=?, round_off=?, cgst_amount=?, sgst_amount=?, igst_amount=?, remarks=?, cd_percent=?, business_value=? ,inc_bill=?
                 WHERE order_id=?
             ");
             
-            $stmt2->bind_param("ssssiddddddddddsddi", 
+            $stmt2->bind_param("ssssiddddddddddsddii", 
                 $lr_no, $eway_bill_no, $vehicle_no, $transport_name, $credit_days,
                 $total_qty, $sub_total, $header_discount, $gst_amt, $other_charges, 
-                $rounded_net_amount, $round_off, $cgst_amount, $sgst_amount, $igst_amount, $remarks, $cd_percent, $total_business_value,
+                $rounded_net_amount, $round_off, $cgst_amount, $sgst_amount, $igst_amount, $remarks, $cd_percent, $total_business_value, $inc_bill,
                 $order_id
             );
             $stmt2->execute();
@@ -856,67 +922,23 @@ class OrderModel
                 // -------------------------------------------------------------
                 // 5. RE-EVALUATE AND ALLOCATE ADVANCE MONEY (FIXED QUERY)
                 // -------------------------------------------------------------
-                $pending_on_bill       = (float)$rounded_net_amount;
-                $total_advance_settled = 0.00;
+                $like = "%CD%on Invoice " . $bill['inward_no'] . "%";
+                    $d = $this->con->prepare("DELETE FROM payment_ledgers WHERE stockist_id = ? AND reference_id = ? AND transaction_type = 'payment_made' AND notes LIKE ?");
+                    $d->bind_param("iis", $stockist_id, $inward_id, $like);
+                    $d->execute();
+                    $d->close();
 
-                if ($pending_on_bill > 0) {
-                    $stmtAdv = $this->con->prepare("
-                        SELECT 
-                            pl.id AS ledger_id,
-                            pl.amount,
-                            COALESCE(SUM(pa.amount_allocated), 0) AS used_amount,
-                            (pl.amount - COALESCE(SUM(pa.amount_allocated), 0)) AS available_advance
-                        FROM payment_ledgers pl
-                        LEFT JOIN payment_allocations pa ON pa.ledger_id = pl.id
-                        WHERE pl.stockist_id = ? 
-                        AND (
-                            -- 1. Credit Opening Balance
-                            (pl.transaction_type = 'opening_balance' AND (pl.ledger_type = 'credit' OR pl.balance_action = 'decrease'))
-                            -- 2. Real Payment Receipts (excludes automatic CD discounts)
-                            OR (
-                                pl.transaction_type = 'payment_made' 
-                                AND (pl.ledger_type = 'credit' OR pl.balance_action = 'decrease')
-                                AND (pl.notes IS NULL OR (pl.notes NOT LIKE '%CD on Invoice%' AND pl.notes NOT LIKE '%CD Reversed%'))
-                            )
-                        )
-                        GROUP BY pl.id
-                        HAVING available_advance > 0
-                        ORDER BY pl.created_at ASC, pl.id ASC
-                    ");
-                    $stmtAdv->bind_param("i", $stockist_id);
-                    $stmtAdv->execute();
-                    $advRes = $stmtAdv->get_result();
+                    $r = $this->con->prepare("UPDATE stock_inward SET paid_amt = 0, pay_status = 'unpaid', cd_applied_percent = 0, cd_earned_amt = 0 WHERE inward_id = ?");
+                    $r->bind_param("i", $inward_id);
+                    $r->execute();
+                    $r->close();
 
-                    while ($pending_on_bill > 0 && ($advRow = $advRes->fetch_assoc())) {
-                        $adv_ledger_id     = (int)$advRow['ledger_id'];
-                        $available_advance = (float)$advRow['available_advance'];
+                    $total_advance_settled = $this->applyAdvanceToBill(
+                        $stockist_id, (int)$bill['mr_id'], $inward_id, $bill['inward_no'],
+                        $rounded_net_amount + (float)$bill['cd_penalty_amt'],
+                        $total_business_value, $cd_percent
+                    );
 
-                        $settle_amount = min($available_advance, $pending_on_bill);
-
-                        if ($settle_amount > 0) {
-                            $stmtAlloc = $this->con->prepare("
-                                INSERT INTO payment_allocations (ledger_id, inward_id, amount_allocated) 
-                                VALUES (?, ?, ?)
-                            ");
-                            $stmtAlloc->bind_param("iid", $adv_ledger_id, $inward_id, $settle_amount);
-                            $stmtAlloc->execute();
-                            $stmtAlloc->close();
-
-                            $total_advance_settled += $settle_amount;
-                            $pending_on_bill       -= $settle_amount;
-                        }
-                    }
-                    $stmtAdv->close();
-                }
-
-                $final_status = (round($total_advance_settled, 2) >= round($rounded_net_amount, 2) && $rounded_net_amount > 0) 
-                                ? 'paid' 
-                                : (($total_advance_settled > 0) ? 'partial' : 'unpaid');
-
-                $stmtUpdateBill = $this->con->prepare("UPDATE stock_inward SET paid_amt = ?, pay_status = ? WHERE inward_id = ?");
-                $stmtUpdateBill->bind_param("dsi", $total_advance_settled, $final_status, $inward_id);
-                $stmtUpdateBill->execute();
-                $stmtUpdateBill->close();
             }
 
             // 6. Update Items and Re-insert Stock Ledger entries
@@ -934,7 +956,16 @@ class OrderModel
             if (!empty($approved_qtys)) {
                 foreach ($approved_qtys as $key => $raw_qty) {
                     $qty = (int)$raw_qty;
-                    if ($qty <= 0) continue; 
+                    if ($qty <= 0) {
+                        if (!empty($detail_ids[$key])) {
+                            $zero_id = (int)$detail_ids[$key];
+                            $z = $this->con->prepare("UPDATE order_details SET approved_qty = 0, amt = 0, net_total = 0 WHERE detail_id = ? AND order_id = ?");
+                            $z->bind_param("ii", $zero_id, $order_id);
+                            $z->execute();
+                            $z->close();
+                        }
+                        continue;
+                    }
 
                     $detail_id  = !empty($detail_ids[$key]) ? (int)$detail_ids[$key] : null;
                     $product_id = (int)($product_ids[$key] ?? 0);

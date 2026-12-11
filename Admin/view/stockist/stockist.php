@@ -164,7 +164,7 @@ include 'view/layout/header.php';
 
                                 <!-- State -->
                                 
-                                <div class="col-lg-4">
+                                <div class="col-lg-3">
                                     <div class="form-group">
                                         <label>Select State</label>
                                         <select name="state" id ="state_id" class="form-control" required>
@@ -180,7 +180,7 @@ include 'view/layout/header.php';
                                 </div>
 
                                 <!-- District -->
-                                        <div class="col-lg-4">
+                                        <div class="col-lg-3">
                                             <div class="form-group">
                                                 <label>District</label>
                                                 <select name="district" id="district" class="form-control" required>
@@ -202,7 +202,7 @@ include 'view/layout/header.php';
                                         </div>
 
                                          <!-- Pincode -->
-                                        <div class="col-lg-4">
+                                        <div class="col-lg-3">
                                             <div class="form-group">
                                                 <label>Pincode</label>
                                                 <input type="text" name="pincode" class="form-control"
@@ -211,8 +211,16 @@ include 'view/layout/header.php';
                                             </div>
                                         </div>
 
+                                        <div class="col-md-3">
+                                            <div class="form-group">
+                                                <label class="fw-bold">Target (₹)</label>
+                                                <input type="number" name="target" id="target" class="form-control" step="0.01" min="0" 
+                                                    value="<?= htmlspecialchars($ROW['target'] ?? '0.00') ?>" placeholder="Enter target amount">
+                                            </div>
+                                        </div>
+
                                         <!-- GST No -->
-                                    <div class="col-lg-4">
+                                    <div class="col-lg-3">
                                         <div class="form-group">
                                             <label>GST No</label>
                                             <input type="text" name="gst_no" class="form-control"
@@ -222,7 +230,7 @@ include 'view/layout/header.php';
                                     </div>
 
                                     <!-- PAN No -->
-                                        <div class="col-lg-4">
+                                        <div class="col-lg-3">
                                             <div class="form-group">
                                                 <label>PAN No</label>
                                                 <input type="text"
@@ -236,7 +244,7 @@ include 'view/layout/header.php';
                                         </div>
 
                                         <!-- Drug Licence No -->
-                                        <div class="col-lg-4">
+                                        <div class="col-lg-3">
                                             <div class="form-group">
                                                 <label>Drug Licence No</label>
                                                 <input type="text"
@@ -247,6 +255,19 @@ include 'view/layout/header.php';
                                                     value="<?php echo isset($ROW['dl_no']) ? htmlspecialchars($ROW['dl_no']) : ''; ?>">
                                             </div>
                                         </div>
+
+                                        <div class="col-lg-3">
+                                    <div class="form-group">
+                                        <label>Asm commission</label>
+                                        <input type="number"
+                                            name="Asm_com_rate"
+                                            class="form-control"
+                                            placeholder="Enter Asm commission"
+                                            step="0.01"
+                                            min="0"
+                                            value="<?php echo isset($ROW['commission_rate']) ? $ROW['commission_rate'] : ''; ?>">
+                                    </div>
+                                </div>
 
                                     <!-- Dispatch To -->
                                     <div class="col-lg-3">
@@ -292,6 +313,8 @@ include 'view/layout/header.php';
                                     </div>
                                 </div>
 
+                                
+
                                
 
                                 <!-- Address -->
@@ -311,7 +334,7 @@ include 'view/layout/header.php';
                                     ?>
 
                                     <div class="row">
-                                        <div class="col-md-4">
+                                        <div class="col-md-3">
                                             <label for="opening_balance">Opening Balance (₹)</label>
                                             <input type="number" 
                                                 step="0.01" 
@@ -322,7 +345,7 @@ include 'view/layout/header.php';
                                                 value="<?= htmlspecialchars($opening_balance) ?>">
                                         </div>
                                         
-                                        <div class="col-md-4">
+                                        <div class="col-md-3">
                                             <label for="opening_balance_type">Balance Type</label>
                                             <select class="form-control" name="opening_balance_type" id="opening_balance_type">
                                                 <option value="debt" <?= ($opening_balance_type === 'debt') ? 'selected' : '' ?>>
@@ -334,13 +357,21 @@ include 'view/layout/header.php';
                                             </select>
                                         </div>
                                         
-                                        <div class="col-md-4">
+                                        <div class="col-md-3">
                                             <label for="opening_balance_date">As Of Date</label>
                                             <input type="date" 
                                                 class="form-control" 
                                                 name="opening_balance_date" 
                                                 id="opening_balance_date" 
                                                 value="<?= htmlspecialchars($opening_balance_date) ?>">
+                                        </div>
+
+                                       <div class="col-md-3">
+                                            <label for="is_hand_delivery" class="form-label">Hand Delivery</label>
+                                            <select class="form-select form-control" name="is_hand_delivery" id="is_hand_delivery">
+                                                <option value="0" <?= (isset($ROW['is_hand_delivery']) && $ROW['is_hand_delivery'] == 0) ? 'selected' : '' ?>>No (2% CD)</option>
+                                                <option value="1" <?= (isset($ROW['is_hand_delivery']) && $ROW['is_hand_delivery'] == 1) ? 'selected' : '' ?>>Yes (4% CD)</option>
+                                            </select>
                                         </div>
                                     </div>
 

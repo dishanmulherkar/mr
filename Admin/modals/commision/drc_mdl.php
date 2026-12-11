@@ -90,24 +90,25 @@ class drc_mdl {
         return $bills;
     }
 
-   public function claimDrCommission($hq_id, $bill_ids_json, $adjustments_json, $final_payout, $status = 'Pending') 
+   public function claimDrCommission($hq_id, $bill_ids_json, $adjustments_json, $final_payout, $status = 'Pending')
     {
         try {
-            $hq_id = (int)$hq_id; 
-            
-            // 0. Fetch the CURRENT active MR rate and m_id for this DRC payout
-            $stmt_mr = $this->con->prepare("SELECT commission_rate, m_id FROM mr_users WHERE hq_id = ? AND status = '1'");
+            $hq_id        = (int)$hq_id;
+            $final_payout = round((float)$final_payout, 2);
+
+            // 0. Fetch the active MR for this Headquarter
+            $stmt_mr = $this->con->prepare("SELECT m_id FROM mr_users WHERE hq_id = ? AND status = '1'");
             $stmt_mr->bind_param("i", $hq_id);
             $stmt_mr->execute();
             $mr_data = $stmt_mr->get_result()->fetch_assoc();
             $stmt_mr->close();
-            
+
             if (!$mr_data) {
                 throw new Exception("No active MR found for this Headquarter.");
             }
 
-            $rate  = '20';
-            $mr_id = (int)$mr_data['m_id']; 
+            $rate  = 20;
+            $mr_id = (int)$mr_data['m_id'];
 
             $bill_ids    = json_decode($bill_ids_json, true);
             $adjustments = json_decode($adjustments_json, true);
@@ -116,27 +117,27 @@ class drc_mdl {
                 throw new Exception("No bills selected.");
             }
 
-            $clean_ids = array_map('intval', $bill_ids);
+            $clean_ids = array_unique(array_map('intval', $bill_ids));
             $id_string = implode(',', $clean_ids);
 
             $this->con->begin_transaction();
 
-            // 1. Insert Master Payout Record (FIX: "iidds" instead of "iidss")
+            // 1. Insert master payout record
             $stmt_payout = $this->con->prepare("
-                INSERT INTO commission_payouts 
-                (mr_id, hq_id, commission_type, total_payout, commission_rate, status) 
+                INSERT INTO commission_payouts
+                (mr_id, hq_id, commission_type, total_payout, commission_rate, status)
                 VALUES (?, ?, 'DRC', ?, ?, ?)
             ");
             $stmt_payout->bind_param("iidds", $mr_id, $hq_id, $final_payout, $rate, $status);
-            
+
             if (!$stmt_payout->execute()) {
                 throw new Exception("Failed to create payout record: " . $stmt_payout->error);
             }
-            
+
             $payout_id = $this->con->insert_id;
             $stmt_payout->close();
 
-            // 2. Update stock_inward for DRC
+            // 2. Mark bills as claimed for DRC
             $update_query = "
                 UPDATE stock_inward si
                 INNER JOIN stockists s ON si.stockist_id = s.stockist_id
@@ -150,17 +151,25 @@ class drc_mdl {
                 throw new Exception("Database update failed for selected bills.");
             }
 
-            // 3. Insert Multiple Adjustments
+            // Stops the same bills being claimed twice
+            if ($this->con->affected_rows !== count($clean_ids)) {
+                throw new Exception("Some bills are already claimed or do not belong to this HQ.");
+            }
+
+            // 3. Insert adjustments
             if (!empty($adjustments) && is_array($adjustments)) {
-                $stmt_adj = $this->con->prepare("INSERT INTO commission_adjustments (payout_id, description, adj_type, amount) VALUES (?, ?, ?, ?)");
-                
+                $stmt_adj = $this->con->prepare("
+                    INSERT INTO commission_adjustments (payout_id, description, adj_type, amount)
+                    VALUES (?, ?, ?, ?)
+                ");
+
                 foreach ($adjustments as $adj) {
                     $desc = $adj['description'];
-                    $type = $adj['type']; 
+                    $type = $adj['type'];
                     $amt  = (float)$adj['amount'];
-                    
+
                     $stmt_adj->bind_param("issd", $payout_id, $desc, $type, $amt);
-                    
+
                     if (!$stmt_adj->execute()) {
                         throw new Exception("Failed to save adjustments.");
                     }
@@ -168,24 +177,29 @@ class drc_mdl {
                 $stmt_adj->close();
             }
 
-            // 4. Update DRC Wallet Ledger if marked as Paid
+            // 4. Credit BOTH DRC wallets with the full amount
             if ($status === 'Paid') {
-                $notes = "DRC Commission Earned (Payout #$payout_id)";
-                $action = 'increase';
                 $stockist_id = 0;
-                
+                $action      = 'increase';
+
                 $stmt_ledger = $this->con->prepare("
-                    INSERT INTO payment_ledgers 
-                    (user_id, stockist_id, ledger_type, transaction_type, reference_id, amount, balance_action, notes) 
-                    VALUES (?, ?, 'drc_wallet', 'commission_earned', ?, ?, ?, ?)
+                    INSERT INTO payment_ledgers
+                    (user_id, stockist_id, ledger_type, transaction_type, reference_id, amount, balance_action, notes, created_at)
+                    VALUES (?, ?, ?, 'commission_earned', ?, ?, ?, ?, NOW())
                 ");
 
-                $stmt_ledger->bind_param("iiidss", $mr_id, $stockist_id, $payout_id, $final_payout, $action, $notes);
-                
-                if (!$stmt_ledger->execute()) {
-                    throw new Exception("Failed to update ledger for DRC payout.");
-                }
+                $wallets = [
+                    'drc_wallet'        => "DRC Commission Earned (Payout #$payout_id)",
+                    'drc_distri_wallet' => "DRC Distribution Earned (Payout #$payout_id)",
+                ];
 
+                foreach ($wallets as $ledger_type => $notes) {
+                    $stmt_ledger->bind_param("iisidss", $mr_id, $stockist_id, $ledger_type, $payout_id, $final_payout, $action, $notes);
+
+                    if (!$stmt_ledger->execute()) {
+                        throw new Exception("Failed to update $ledger_type: " . $stmt_ledger->error);
+                    }
+                }
                 $stmt_ledger->close();
             }
 
@@ -350,46 +364,12 @@ class drc_mdl {
         return $data;
     }
 
-    public function updateDrCommission($payout_id, $hq_id, $bill_ids_json, $adjustments_json, $final_payout, $status = 'Pending') 
+    public function updateDrCommission($payout_id, $hq_id, $bill_ids_json, $adjustments_json, $final_payout, $status = 'Pending')
     {
         try {
-            $hq_id     = (int)$hq_id;
-            $payout_id = (int)$payout_id;
-
-            // Security check: verify DRC payout exists and retrieve the ORIGINAL mr_id
-            $stmt_check = $this->con->prepare("SELECT mr_id, status FROM commission_payouts WHERE payout_id = ? AND commission_type = 'DRC'");
-            $stmt_check->bind_param("i", $payout_id);
-            $stmt_check->execute();
-            $payout_status = $stmt_check->get_result()->fetch_assoc();
-            $stmt_check->close();
-            
-            if (!$payout_status) {
-                throw new Exception("DRC Payout not found.");
-            }
-            if ($payout_status['status'] === 'Paid') {
-                throw new Exception("This payout has already been marked as Paid and cannot be edited.");
-            }
-
-            // Preserve the original MR who owns this payout
-            $mr_id = (int)$payout_status['mr_id'];
-
-            // Fallback: If mr_id was 0/NULL in older rows, fetch the current active MR
-            if ($mr_id === 0) {
-                $stmt_mr = $this->con->prepare("SELECT m_id FROM mr_users WHERE hq_id = ? AND status = '1'");
-                $stmt_mr->bind_param("i", $hq_id);
-                $stmt_mr->execute();
-                $mr_row = $stmt_mr->get_result()->fetch_assoc();
-                $mr_id = $mr_row ? (int)$mr_row['m_id'] : 0;
-                $stmt_mr->close();
-            }
-
-            // Fetch commission rate for this MR
-            $stmt_rate = $this->con->prepare("SELECT commission_rate FROM mr_users WHERE m_id = ?");
-            $stmt_rate->bind_param("i", $mr_id);
-            $stmt_rate->execute();
-            $mr_data = $stmt_rate->get_result()->fetch_assoc();
-            $rate = $mr_data ? (float)$mr_data['commission_rate'] : 0.00;
-            $stmt_rate->close();
+            $hq_id        = (int)$hq_id;
+            $payout_id    = (int)$payout_id;
+            $final_payout = round((float)$final_payout, 2);
 
             $bill_ids    = json_decode($bill_ids_json, true);
             $adjustments = json_decode($adjustments_json, true);
@@ -398,42 +378,92 @@ class drc_mdl {
                 throw new Exception("You must select at least one bill for this payout.");
             }
 
-            $clean_ids = array_map('intval', $bill_ids);
+            $clean_ids = array_unique(array_map('intval', $bill_ids));
             $id_string = implode(',', $clean_ids);
 
             $this->con->begin_transaction();
 
-            // 1. Detach old bills from this DRC payout
+            // Lock the payout so a double submit cannot credit the wallets twice
+            $stmt_check = $this->con->prepare("
+                SELECT mr_id, status FROM commission_payouts
+                WHERE payout_id = ? AND hq_id = ? AND commission_type = 'DRC'
+                FOR UPDATE
+            ");
+            $stmt_check->bind_param("ii", $payout_id, $hq_id);
+            $stmt_check->execute();
+            $payout = $stmt_check->get_result()->fetch_assoc();
+            $stmt_check->close();
+
+            if (!$payout) {
+                throw new Exception("DRC Payout not found.");
+            }
+            if ($payout['status'] === 'Paid') {
+                throw new Exception("This payout has already been marked as Paid and cannot be edited.");
+            }
+
+            // Keep the original MR; fall back to the active MR for older rows
+            $mr_id = (int)$payout['mr_id'];
+            if ($mr_id === 0) {
+                $stmt_mr = $this->con->prepare("SELECT m_id FROM mr_users WHERE hq_id = ? AND status = '1'");
+                $stmt_mr->bind_param("i", $hq_id);
+                $stmt_mr->execute();
+                $mr_row = $stmt_mr->get_result()->fetch_assoc();
+                $stmt_mr->close();
+                $mr_id = $mr_row ? (int)$mr_row['m_id'] : 0;
+            }
+            if ($mr_id <= 0) {
+                throw new Exception("No MR found for this payout.");
+            }
+
+            $stmt_rate = $this->con->prepare("SELECT commission_rate FROM mr_users WHERE m_id = ?");
+            $stmt_rate->bind_param("i", $mr_id);
+            $stmt_rate->execute();
+            $mr_data = $stmt_rate->get_result()->fetch_assoc();
+            $stmt_rate->close();
+            $rate = $mr_data ? (float)$mr_data['commission_rate'] : 0.00;
+
+            // 1. Detach old bills
             $stmt_reset = $this->con->prepare("UPDATE stock_inward SET drc = 0, commission_drc_payout_id = NULL WHERE commission_drc_payout_id = ?");
             $stmt_reset->bind_param("i", $payout_id);
-            $stmt_reset->execute();
+            if (!$stmt_reset->execute()) {
+                throw new Exception("Failed to detach old bills.");
+            }
             $stmt_reset->close();
 
             // 2. Remove old adjustments
             $stmt_del = $this->con->prepare("DELETE FROM commission_adjustments WHERE payout_id = ?");
             $stmt_del->bind_param("i", $payout_id);
-            $stmt_del->execute();
+            if (!$stmt_del->execute()) {
+                throw new Exception("Failed to remove old adjustments.");
+            }
             $stmt_del->close();
 
-            // 3. Update master DRC payout record (ensures mr_id is also locked in)
-            $update_payout = "UPDATE commission_payouts SET mr_id = ?, total_payout = ?, status = ?, commission_rate = ? WHERE payout_id = ? AND commission_type = 'DRC'";
-            $stmt_payout = $this->con->prepare($update_payout);
+            // 3. Update master payout
+            $stmt_payout = $this->con->prepare("
+                UPDATE commission_payouts
+                SET mr_id = ?, total_payout = ?, status = ?, commission_rate = ?
+                WHERE payout_id = ?
+            ");
             $stmt_payout->bind_param("idsdi", $mr_id, $final_payout, $status, $rate, $payout_id);
             if (!$stmt_payout->execute()) {
                 throw new Exception("Failed to update master payout record.");
             }
             $stmt_payout->close();
 
-            // 4. Attach selected bills to this DRC payout
+            // 4. Attach selected bills (only unclaimed ones)
             $update_query = "
                 UPDATE stock_inward si
                 INNER JOIN stockists s ON si.stockist_id = s.stockist_id
                 SET si.drc = 1, si.commission_drc_payout_id = $payout_id
                 WHERE si.inward_id IN ($id_string)
                 AND s.hq_id = $hq_id
+                AND si.drc = 0
             ";
             if (!$this->con->query($update_query)) {
-                throw new Exception("Failed to link new bills to this payout.");
+                throw new Exception("Failed to link bills to this payout.");
+            }
+            if ($this->con->affected_rows !== count($clean_ids)) {
+                throw new Exception("Some bills are already claimed or do not belong to this HQ.");
             }
 
             // 5. Insert new adjustments
@@ -441,9 +471,9 @@ class drc_mdl {
                 $stmt_adj = $this->con->prepare("INSERT INTO commission_adjustments (payout_id, description, adj_type, amount) VALUES (?, ?, ?, ?)");
                 foreach ($adjustments as $adj) {
                     $desc = $adj['description'];
-                    $type = $adj['type']; 
+                    $type = $adj['type'];
                     $amt  = (float)$adj['amount'];
-                    
+
                     $stmt_adj->bind_param("issd", $payout_id, $desc, $type, $amt);
                     if (!$stmt_adj->execute()) {
                         throw new Exception("Failed to save new adjustments.");
@@ -452,22 +482,27 @@ class drc_mdl {
                 $stmt_adj->close();
             }
 
-            // 6. Update DRC Wallet Ledger if marked as Paid
+            // 6. Credit BOTH DRC wallets with the full amount
             if ($status === 'Paid') {
-                $notes = "DRC Commission Earned (Payout #$payout_id)";
-                $action = 'increase';
                 $stockist_id = 0;
-                
+                $action      = 'increase';
+
                 $stmt_ledger = $this->con->prepare("
-                    INSERT INTO payment_ledgers 
-                    (user_id, stockist_id, ledger_type, transaction_type, reference_id, amount, balance_action, notes) 
-                    VALUES (?, ?, 'drc_wallet', 'commission_earned', ?, ?, ?, ?)
+                    INSERT INTO payment_ledgers
+                    (user_id, stockist_id, ledger_type, transaction_type, reference_id, amount, balance_action, notes, created_at)
+                    VALUES (?, ?, ?, 'commission_earned', ?, ?, ?, ?, NOW())
                 ");
 
-                $stmt_ledger->bind_param("iiidss", $mr_id, $stockist_id, $payout_id, $final_payout, $action, $notes);
-                
-                if (!$stmt_ledger->execute()) {
-                    throw new Exception("Failed to update ledger for DRC payout.");
+                $wallets = [
+                    'drc_wallet'        => "DRC Commission Earned (Payout #$payout_id)",
+                    'drc_distri_wallet' => "DRC Distribution Earned (Payout #$payout_id)",
+                ];
+
+                foreach ($wallets as $ledger_type => $notes) {
+                    $stmt_ledger->bind_param("iisidss", $mr_id, $stockist_id, $ledger_type, $payout_id, $final_payout, $action, $notes);
+                    if (!$stmt_ledger->execute()) {
+                        throw new Exception("Failed to update $ledger_type: " . $stmt_ledger->error);
+                    }
                 }
                 $stmt_ledger->close();
             }

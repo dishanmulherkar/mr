@@ -512,11 +512,41 @@ class orderentry_mdl
         }
     }
 
-    public function getOrdersByMr($mr_id, $stockist_id = 0, $from_date = '', $to_date = '')
+        public function getOrdersByMr($mr_id, $stockist_id = 0, $from_date = '', $to_date = '')
     {
+        $mr_id = (int)$mr_id;
+
+        // Fetch active financial year dates as defaults if from_date or to_date is empty
+        if (empty($from_date) || empty($to_date)) {
+            $fy_sql = "
+                SELECT start_date, end_date
+                FROM financial_year
+                WHERE mr_id = ?
+                AND status = '1'
+                ORDER BY fy_id DESC
+                LIMIT 1
+            ";
+            $fy_stmt = $this->con->prepare($fy_sql);
+            if ($fy_stmt) {
+                $fy_stmt->bind_param("i", $mr_id);
+                $fy_stmt->execute();
+                $fy_res = $fy_stmt->get_result();
+                if ($fy_row = $fy_res->fetch_assoc()) {
+                    if (empty($from_date)) {
+                        $from_date = $fy_row['start_date'];
+                    }
+                    if (empty($to_date)) {
+                        $to_date = $fy_row['end_date'];
+                    }
+                }
+                $fy_stmt->close();
+            }
+        }
+
         $sql = "
             SELECT 
                 o.order_id,
+                o.order_no,
                 o.order_date,
                 o.total_amt,
                 o.status,
@@ -535,7 +565,8 @@ class orderentry_mdl
             INNER JOIN stockists s 
                 ON s.stockist_id = o.stockist_id
 
-            LEFT JOIN (
+        
+                   LEFT JOIN (
                 SELECT 
                     order_id,
                     SUM(qty) AS total_qty
@@ -547,7 +578,8 @@ class orderentry_mdl
             LEFT JOIN (
                 SELECT 
                     order_id,
-                    MAX(grand_total) AS grand_total
+                    MAX(grand_total) AS grand_total,
+                    MAX(inward_no) AS inward_no
                 FROM stock_inward
                 GROUP BY order_id
             ) si 
@@ -566,15 +598,15 @@ class orderentry_mdl
         }
 
         if (!empty($from_date)) {
-            $sql .= " AND o.order_date >= ? ";
+            $sql .= " AND DATE(o.order_date) >= ? ";
             $types .= "s";
-            $params[] = $from_date;
+            $params[] = date('Y-m-d', strtotime($from_date));
         }
 
         if (!empty($to_date)) {
-            $sql .= " AND o.order_date <= ? ";
+            $sql .= " AND DATE(o.order_date) <= ? ";
             $types .= "s";
-            $params[] = $to_date;
+            $params[] = date('Y-m-d', strtotime($to_date));
         }
 
         $sql .= "
@@ -588,37 +620,23 @@ class orderentry_mdl
         }
 
         $stmt->bind_param($types, ...$params);
-
         $stmt->execute();
-
         $result = $stmt->get_result();
 
         $orders = [];
 
         while ($row = $result->fetch_assoc()) {
-
             $orders[] = [
-                'order_id'      => (int)$row['order_id'],
-
-            'order_no' => 'O' . str_pad($row['order_id'], 3, '0', STR_PAD_LEFT),
-                'order_date'    => date(
-                    'd-m',
-                    strtotime($row['order_date'])
-                ),
-
-                'stockist_name' => $row['stockist_name'],
-
-                'total_qty'     => (int)$row['total_qty'],
-
-                'total_amt'     => (float)$row['total_amt'],
-
-                // Final amount:
-                // Pending  -> orders.total_amt
-                // Approved -> stock_inward.grand_total
-                'grand_total'  => (float)$row['display_total'],
-
-                'status'        => $row['status'] ?? 'Pending',
-            ];
+            'order_id'      => (int)$row['order_id'],
+            'order_no'      => str_pad($row['order_no'], 3, '0', STR_PAD_LEFT),
+            'inward_no'     => (int)($row['inward_no'] ?? 0),
+            'order_date'    => date('d-m', strtotime($row['order_date'])),
+            'stockist_name' => $row['stockist_name'],
+            'total_qty'     => (int)$row['total_qty'],
+            'total_amt'     => (float)$row['total_amt'],
+            'grand_total'   => (float)$row['display_total'],
+            'status'        => $row['status'] ?? 'Pending',
+        ];
         }
 
         $stmt->close();

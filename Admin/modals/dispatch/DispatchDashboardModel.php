@@ -54,7 +54,8 @@ public function getFilteredOrders($super_stockist_id, $status, $date)
     }
 
     // Single ORDER BY clause at the end
-    $sql .= " ORDER BY si.inward_no DESC";
+        // Single ORDER BY clause at the end
+    $sql .= " ORDER BY CAST(SUBSTRING_INDEX(si.inward_no, '-', -1) AS UNSIGNED) DESC";
 
     $result = mysqli_query($this->con, $sql);
 

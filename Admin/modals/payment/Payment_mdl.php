@@ -3622,7 +3622,7 @@ private function rollbackPaymentEffects($payment_id, $stockist_id, $created_at)
         FROM payment_ledgers
         WHERE reference_id = ? AND stockist_id = ?
           AND transaction_type IN ('paid_to_bank','settled_to_bill','mrc_settlement','drc_settlement','asm_settlement','payment_made')
-          AND (notes IS NULL OR (notes NOT LIKE '%CD on Invoice%' AND notes NOT LIKE 'CD Reversed%'))
+          AND (notes IS NULL OR (notes NOT LIKE '%CD%on Invoice%' AND notes NOT LIKE 'CD Reversed%'))
     ");
     $stmt->bind_param("ii", $payment_id, $stockist_id);
     $stmt->execute();
@@ -3662,7 +3662,7 @@ private function rollbackPaymentEffects($payment_id, $stockist_id, $created_at)
         SELECT id, reference_id AS inward_id, amount
         FROM payment_ledgers
         WHERE stockist_id = ? AND ledger_type = 'debt' AND transaction_type = 'payment_made'
-          AND notes LIKE '%CD on Invoice%'
+          AND notes LIKE '%CD%on Invoice%'
           AND (notes LIKE ? OR (notes NOT LIKE '%[PID:%' AND created_at BETWEEN ? AND DATE_ADD(?, INTERVAL 5 SECOND)))
     ");
     $stmt->bind_param("isss", $stockist_id, $pid_tag, $created_at, $created_at);

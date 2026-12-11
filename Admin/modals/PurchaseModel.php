@@ -281,7 +281,7 @@ class PurchaseEntryModel
     }
 
     // Fetch purchase items/details for View or Edit
-   public function getPurchaseDetails($purchase_id)
+    public function getPurchaseDetails($purchase_id)
     {
         $purchase_id = (int)$purchase_id;
         return mysqli_query($this->con, "
@@ -294,6 +294,7 @@ class PurchaseEntryModel
             LEFT JOIN products pr ON d.product_id = pr.p_id
             LEFT JOIN product_batches pb ON d.product_id = pb.product_id AND d.batch_id = pb.batch_id
             WHERE d.purchase_id = '$purchase_id'
+            ORDER BY pr.product_name ASC
         ");
     }
 

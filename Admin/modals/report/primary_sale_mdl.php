@@ -133,5 +133,27 @@ public function getSecondaryReport($hq_id, $from_date, $to_date, $stockist_id = 
         return $stmt->get_result();
     }
 
+
+    public function getHqReport($hq_id, $from_date, $to_date, $stockist_id = '')
+{
+    $hq_id       = (int)$hq_id;
+    $stockist_id = (int)$stockist_id;
+    $from_date   = mysqli_real_escape_string($this->con, trim($from_date));
+    $to_date     = mysqli_real_escape_string($this->con, trim($to_date));
+
+    $stockist_condition = $stockist_id > 0 ? "AND si.stockist_id = $stockist_id" : "";
+
+    $sql = "SELECT si.inward_id, si.inward_date, si.inward_no, si.business_value,
+                   si.grand_total, si.paid_amt, si.pay_status, s.stockist_name
+            FROM stock_inward si
+            INNER JOIN stockists s ON s.stockist_id = si.stockist_id
+            INNER JOIN mr_users m  ON m.m_id = si.mr_id
+            WHERE m.hq_id = $hq_id
+              AND DATE(si.inward_date) BETWEEN '$from_date' AND '$to_date'
+              $stockist_condition
+            ORDER BY si.inward_date ASC, si.inward_id ASC";
+
+    return mysqli_query($this->con, $sql);
+}
 }
 ?>

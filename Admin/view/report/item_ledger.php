@@ -112,7 +112,7 @@ $totalAmt = round((float)($totalAmt ?? 0), 2);
                             <td><?= $e(date('d-M-y', strtotime($r['inward_date']))) ?></td>
                             <td><?= $e($r['stockist_name']) ?></td>
                             <td><?= $e($r['bill_no']) ?></td>
-                            <td><?= $e($r['batch_no']) ?></td>
+                            <td><?= $e($r['batchno']) ?></td>
                             <td class="text-end"><?= (int)$r['qty'] ?></td>
                             <td class="text-end"><?= number_format((float)$r['rate'], 2) ?></td>
                             <td class="text-end"><?= number_format((float)$r['discount'], 2) ?></td>

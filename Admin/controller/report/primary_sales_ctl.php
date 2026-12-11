@@ -138,5 +138,39 @@ class primary_sale_ctl
     // Load the view
     include 'view/report/primary_sale.php';
 }
+
+  public function hq_report()
+    {
+        $state_id = isset($_GET['state']) ? (int)$_GET['state'] : 0;
+        $hq_id    = isset($_GET['hq_id']) ? (int)$_GET['hq_id'] : 0;
+
+        $start_date = $_GET['start_date'] ?? '';
+        $end_date   = $_GET['end_date'] ?? '';
+
+        $from_date = $start_date ?: date('Y-m-01');
+        $to_date   = $end_date ?: date('Y-m-d');
+
+        $states = $this->model->getStates();
+
+        $hqs = null;
+        if ($state_id > 0) {
+            $hqs = $this->model->getHQsByState($state_id);
+        }
+
+        $hq_name = '';
+        if ($hq_id > 0) {
+            $hq = $this->model->getHQName($hq_id);
+            if ($hq) {
+                $hq_name = $hq['hq_name'];
+            }
+        }
+
+        $query = null;
+        if ($hq_id > 0) {
+            $query = $this->model->getHqReport($hq_id, $from_date, $to_date);
+        }
+
+        include 'view/report/HQ_Reports.php';
+    }
  
 }

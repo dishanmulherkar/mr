@@ -117,6 +117,7 @@ public function Approved()
             'transport_name'    => $_POST['transport_name'] ?? '',
             'credit_days'       => (int)($_POST['credit_days'] ?? 0),
             'remarks'           => $_POST['remarks'] ?? '',
+            'inc_bill'       =>  $_POST['inc_bill'] ? 1 : 0,
 
             // 3. Financial Data
             'total_qty'         => (float)($_POST['total_qty'] ?? 0),

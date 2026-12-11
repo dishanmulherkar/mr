@@ -248,7 +248,7 @@ include 'view/layout/header.php';
                         <circle cx="12" cy="12" r="2"/>
                     </svg>
                 </div>
-                <div class="stat-label">Target</div>
+                <div class="stat-label">Target start  date <?php echo $start_date ?></div>
             </div>
             <div class="stat-val"><?= number_format($target_amount ?? 0, 2); ?></div>
         </div>

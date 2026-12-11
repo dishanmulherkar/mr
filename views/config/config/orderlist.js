@@ -88,6 +88,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
       function loadOrders() 
       {
+
             const params = new URLSearchParams({
                 stockist_id: stockistSel.value || '',
                 from_date: fromDate.value || ''
@@ -108,7 +109,9 @@ document.addEventListener('DOMContentLoaded', function () {
                     orderTableBody.innerHTML = res.data.map((o, index) => `
                         <tr>
                             <td>${index + 1}</td>
+                            
                             <td>${o.order_date}</td>
+                            <td>${Number(o.inward_no) > 0 ? o.inward_no : o.order_no}</td>
                             <td>₹${Math.round(Number(o.grand_total)).toLocaleString('en-IN')}</td>
                             <td><span class="badge ${statusClass(o.status)}">${statusText(o.status)}</span></td>
                             <td class="text-center">${actionIcons(o)}</td>

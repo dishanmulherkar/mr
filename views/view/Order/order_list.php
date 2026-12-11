@@ -40,12 +40,12 @@ include 'view/layout/header.php';
 @media (max-width: 480px) {
     .inv-table th {
         background: var(--bg);
-        font-size: 12px;
-        font-weight: 700;
+        font-size: 9px;
+        font-weight: 600;
         color: var(--txt-muted);
         text-transform: uppercase;
         letter-spacing: .4px;
-        padding: 8px 14px;
+        padding: 8px 10px;
         text-align: left;
         border-bottom: 1px solid var(--border);
     }
@@ -98,6 +98,7 @@ include 'view/layout/header.php';
             <tr>
                 <th>SR No</th>
                 <th>Date</th>
+                <th>Inv/Od No</th>
                 <th>Amount</th>
                 <th>Status</th>
                 <th width="25">Action</th>

@@ -48,11 +48,17 @@ private $db;
 
         // Query from mr_users first so primary_op is always fetched even if 0 bills exist
         // Exclude any stock_inward bill containing pid = 59 (Sunvin)
+        // If inc_bill = 1, deduct si.discount from si.business_value
+        $sale_expr = "CASE 
+                        WHEN si.inc_bill = 1 THEN (COALESCE(si.business_value, 0) - COALESCE(si.discount, 0)) 
+                        ELSE COALESCE(si.business_value, 0) 
+                    END";
+
         $query = "
             SELECT 
                 COALESCE(mr.primary_op, 0) AS opening_sale,
-                COALESCE(SUM(si.business_value), 0) AS inward_sale,
-                (COALESCE(mr.primary_op, 0) + COALESCE(SUM(si.business_value), 0)) AS total_primary_sale
+                COALESCE(SUM($sale_expr), 0) AS inward_sale,
+                (COALESCE(mr.primary_op, 0) + COALESCE(SUM($sale_expr), 0)) AS total_primary_sale
             FROM mr_users mr
             LEFT JOIN stock_inward si 
                 ON mr.m_id = si.mr_id 
